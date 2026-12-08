@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
   "requests", "pandas", "pyarrow", "duckdb", "numpy", "geopandas", "shapely", "pyproj",
   "scikit-learn", "xlrd", "openpyxl", "anthropic", "tabulate", "fastapi", "uvicorn",
+  "holidays", "rasterio", "xarray", "netCDF4",
 ]
 
 [project.optional-dependencies]

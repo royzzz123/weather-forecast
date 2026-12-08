@@ -1,13 +1,20 @@
+# Stage 1: dashboard (needs web/src/ds/* present locally; see web/src/ds/README.md)
+FROM node:22-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --silent
+COPY web/ ./
+RUN npm run build
+
+# Stage 2: pipeline + API
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends curl unzip ca-certificates \
- && curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o /tmp/aws.zip \
- && unzip -q /tmp/aws.zip -d /tmp && /tmp/aws/install && rm -rf /tmp/aws* /var/lib/apt/lists/*
+# rasterio/GDAL wheels need libexpat at runtime
+RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
 RUN pip install --no-cache-dir .
-COPY deploy/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
-ENV WXP_DATA=/data
-ENTRYPOINT ["/entrypoint.sh"]
-CMD ["job", "build_gold"]
+COPY --from=web /web/dist ./web/dist
+ENV WXP_DATA=/data WXP_ROOT=/app PYTHONUNBUFFERED=1
+EXPOSE 8000
+CMD ["wxp", "serve", "--host", "0.0.0.0", "--port", "8000"]

@@ -35,6 +35,7 @@ def main(argv=None) -> None:
     sub.add_parser("report", help="example analytical results -> docs/RESULTS.md")
     sv = sub.add_parser("serve", help="dashboard + API on http://localhost:8000")
     sv.add_argument("--port", type=int, default=8000)
+    sv.add_argument("--host", default="127.0.0.1")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -81,7 +82,7 @@ def main(argv=None) -> None:
         return
     elif args.cmd == "serve":
         import uvicorn
-        uvicorn.run("wxp.api:app", host="127.0.0.1", port=args.port)
+        uvicorn.run("wxp.api:app", host=args.host, port=args.port)
         return
     elif args.cmd == "report":
         from . import report

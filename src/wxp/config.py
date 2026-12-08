@@ -9,7 +9,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(os.environ.get("WXP_ROOT", Path(__file__).resolve().parents[2]))
 DATA = Path(os.environ.get("WXP_DATA", ROOT / "data"))
 BRONZE = DATA / "bronze"
 WAREHOUSE = DATA / "warehouse.duckdb"

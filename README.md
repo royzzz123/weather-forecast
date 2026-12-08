@@ -76,7 +76,23 @@ wxp job forecast_00z                           # one scheduled job (what cron / 
 
 Schedules: `deploy/crontab.txt` (local cron) and `deploy/aws/main.tf` (EventBridge Scheduler -> Fargate, S3 lake). Each job is idempotent and logs to `ops.job_run`.
 
-### Automating acquisition on AWS
+### Hosted deployment (current): one Graviton instance
+
+Live at `https://13-202-239-195.sslip.io` (basic auth; user and password in AWS Secrets Manager `wxp/dashboard`):
+
+```bash
+aws secretsmanager get-secret-value --region ap-south-1 --secret-id wxp/dashboard --query SecretString --output text
+```
+
+- t4g.small in ap-south-1, Elastic IP, Caddy (Let's Encrypt via sslip.io + basic auth) in front of the app
+- the 5 ingestion jobs run from `/etc/cron.d/wxp` on the host (`docker exec wxp wxp job ...`); data syncs to `s3://wxp-lake-970061059570/data` nightly
+- secrets: `wxp/zai_api_key`, `wxp/dashboard`; no SSH: manage with AWS Systems Manager
+- bootstrap script: `deploy/ec2/user-data.sh`; about $20/month
+
+Update the app: `docker build --platform linux/arm64 -t wxp .`, push to ECR `wxp:latest`, then on the host
+(Systems Manager) `docker compose -f /opt/wxp/compose.yaml pull && docker compose -f /opt/wxp/compose.yaml up -d`.
+
+### Scale-up design: Fargate + EventBridge (Terraform, not applied)
 
 ```bash
 cd deploy/aws && terraform init && terraform apply -var account_id=<your account>

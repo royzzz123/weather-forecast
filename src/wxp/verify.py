@@ -275,6 +275,10 @@ def run() -> dict:
     con.execute("CREATE OR REPLACE TABLE gold.mos_evaluation AS SELECT * FROM ev")
     if len(long_):
         con.execute("CREATE OR REPLACE TABLE gold.station_verification_long AS SELECT * FROM long_")
+        # GraphCast runs live on the machine that ran them: ship the comparison as Parquet
+        config.GOLD_EXPORT.mkdir(parents=True, exist_ok=True)
+        for t in ("station_verification", "station_verification_long", "mos_evaluation"):
+            con.execute(f"COPY gold.{t} TO '{config.GOLD_EXPORT / (t + '.parquet')}' (FORMAT parquet)")
     con.close()
     return {"pairs": len(df), "stations": df.station_id.nunique(), "region_mos_rows": n,
             "comparison": cmp_.round(3).to_dict("records"), "mos": ev.round(3).to_dict("records")}

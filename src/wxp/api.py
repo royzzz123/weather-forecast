@@ -186,10 +186,11 @@ def stations_verification():
         out["stations"] = _records(_q("""SELECT s.station_id, s.name, s.state, s.lat, s.lon, s.elevation_m, count(o.t2m_c) AS obs_hours
                                          FROM silver.station s LEFT JOIN silver.obs_hourly o USING (station_id)
                                          GROUP BY ALL ORDER BY s.state, s.name"""))
-        out["verification"] = _records(_q("SELECT * FROM gold.station_verification ORDER BY variable, model, lead_day"))
-        out["mos"] = _records(_q("SELECT * FROM gold.mos_evaluation"))
     except Exception as e:  # tables appear after `wxp verify`
         out["note"] = str(e)[:200]
+    out["verification"] = _v2("station_verification", "ORDER BY variable, model, lead_day")
+    out["mos"] = _v2("mos_evaluation")
+    out["long"] = _v2("station_verification_long", "WHERE variable LIKE 't2m (height%' ORDER BY lead_day, model")
     return out
 
 

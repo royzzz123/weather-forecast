@@ -17,6 +17,7 @@ const NAMES = {
 const NAMES_V2 = {
   ...{ naive_d1: "Yesterday, same block", naive_d7: "Last week, same block" },
   gbm_calendar: "Prices + calendar",
+  gbm_calendar_capaware: "Prices + calendar + cap classifier",
   gbm_weather: "+ forecast weather",
   gbm_causal: "+ daily system (states)",
   gbm_causal_recency: "+ recency weighting",

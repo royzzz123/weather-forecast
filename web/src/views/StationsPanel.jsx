@@ -50,6 +50,23 @@ export function StationsPanel() {
             >
               <BarChart rows={byModel} valueFormat={(v) => v.toFixed(2)} unit="°C MAE, all leads" />
             </Panel>
+            {d.long?.length > 0 && (
+              <Panel
+                title={`GraphCast vs ECMWF over ${d.long[0].runs} runs`}
+                subtitle="Temperature error at the airports by lead day, every daily run 1–27 Nov where both models exist (height-corrected, 6-hourly). Bias below zero means too cold."
+              >
+                <DataTable
+                  columns={[
+                    { key: "lead_day", label: "Lead day", num: true },
+                    { key: "model", label: "Model", render: (r) => NAMES[r.model] || r.model },
+                    { key: "mae", label: "MAE °C", num: true, render: (r) => fmt(r.mae, 2) },
+                    { key: "bias", label: "Bias °C", num: true, render: (r) => fmt(r.bias, 2) },
+                    { key: "n", label: "Pairs", num: true },
+                  ]}
+                  rows={d.long.map((r, i) => ({ ...r, id: i }))}
+                />
+              </Panel>
+            )}
             <Panel title="Station-trained correction" subtitle="ECMWF 28 km temperature: raw model cell, height-corrected, then corrected by a model trained on airport errors.">
               <DataTable
                 columns={[

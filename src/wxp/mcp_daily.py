@@ -489,6 +489,7 @@ def variants(has_wx: bool) -> dict:
     wx = PRICE_WX if has_wx else []
     return {
         "gbm_calendar": dict(feats=PRICE_BASE),
+        "gbm_calendar_capaware": dict(feats=PRICE_BASE, capaware=True),
         "gbm_weather": dict(feats=PRICE_BASE + wx),
         "gbm_causal": dict(feats=PRICE_BASE + wx + S1_FEATS),
         "gbm_causal_recency": dict(feats=PRICE_BASE + wx + S1_FEATS, half_life_days=365),

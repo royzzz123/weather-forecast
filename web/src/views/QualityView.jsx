@@ -25,6 +25,31 @@ export function QualityView() {
         const allPrelim = d.status.every((s) => s.status === "preliminary");
         return (
           <div className="grid-2">
+            <Panel
+              title="Pipeline health"
+              subtitle="How old the newest value of each source is, against its normal publishing lag. A late source fails the 6-hourly health job, which raises an alert."
+            >
+              <DataTable
+                columns={[
+                  { key: "source", label: "Source" },
+                  { key: "latest", label: "Newest value (UTC)", render: (r) => (r.latest || "–").slice(0, 16) },
+                  { key: "age_h", label: "Age h", num: true, render: (r) => (r.age_h == null ? "–" : fmtInt(r.age_h)) },
+                  { key: "max_h", label: "Allowed h", num: true },
+                  { key: "ok", label: "State", render: (r) => (r.ok ? "on time" : "late") },
+                ]}
+                rows={(d.freshness || []).map((r) => ({ ...r, id: r.source }))}
+              />
+              {d.jobs.length > 0 && (
+                <DataTable
+                  columns={[
+                    { key: "job", label: "Recent job" },
+                    { key: "finished", label: "Finished (UTC)", render: (r) => (r.finished || "").slice(0, 16).replace("T", " ") },
+                    { key: "status", label: "Result" },
+                  ]}
+                  rows={d.jobs.slice(0, 8).map((r, i) => ({ ...r, id: i }))}
+                />
+              )}
+            </Panel>
             <Panel title="Lineage" subtitle="Where the numbers on this dashboard come from.">
               <Timeline
                 steps={[

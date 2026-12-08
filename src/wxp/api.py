@@ -201,20 +201,22 @@ def mcp_metrics():
         return {"rows": [], "note": "run `wxp mcp` to produce the backtest"}
 
 
+def _v2(table: str, order: str = "") -> list[dict]:
+    """A v2 research table: from the warehouse, else from its offline-trained Parquet export."""
+    for src in (f"gold.{table}", f"read_parquet('{config.GOLD_EXPORT / (table + '.parquet')}')"):
+        try:
+            return _records(_q(f"SELECT * FROM {src} {order}"))
+        except Exception:
+            continue
+    return []
+
+
 @app.get("/api/mcp/v2")
 def mcp_v2():
     """3-year hierarchical model: metrics with 95 % CIs and DM tests, history ablation, stage 1."""
-    try:
-        out = {"rows": _records(_q("SELECT * FROM gold.mcp_v2_metrics ORDER BY history, mae_paise_kwh")),
-               "stage1": _records(_q("SELECT * FROM gold.mcp_v2_stage1 ORDER BY target, mae"))}
-        for k, t in (("stage1_block", "mcp_v2_stage1_block"), ("learning_curve", "mcp_v2_learning_curve")):
-            try:
-                out[k] = _records(_q(f"SELECT * FROM gold.{t}"))
-            except Exception:
-                out[k] = []
-        return out
-    except Exception:
-        return {"rows": [], "stage1": [], "note": "run `wxp mcp2`"}
+    return {"rows": _v2("mcp_v2_metrics", "ORDER BY history, mae_paise_kwh"),
+            "stage1": _v2("mcp_v2_stage1", "ORDER BY target, mae"),
+            "stage1_block": _v2("mcp_v2_stage1_block"), "learning_curve": _v2("mcp_v2_learning_curve")}
 
 
 @app.get("/api/mcp/stage1")
@@ -263,7 +265,28 @@ def quality():
         out["jobs"] = _records(_q("SELECT job, started, finished, status FROM ops.job_run ORDER BY started DESC LIMIT 20"))
     except Exception:
         out["jobs"] = []
+    out["freshness"] = _freshness()
     return out
+
+
+def _freshness() -> list[dict]:
+    """Same checks as the `health` job: how old is the newest value of each source."""
+    from datetime import datetime, timezone
+
+    from .schedule import FRESHNESS
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    rows = []
+    for name, (sql, max_h) in FRESHNESS.items():
+        try:
+            latest = _q(sql).iloc[0, 0]
+            age = (now - pd.Timestamp(latest).to_pydatetime()).total_seconds() / 3600 if pd.notna(latest) else None
+        except Exception:
+            latest, age = None, None
+        rows.append({"source": name, "latest": str(latest) if latest is not None else None,
+                     "age_h": None if age is None else round(age, 1), "max_h": max_h,
+                     "ok": age is not None and age <= max_h})
+    return rows
 
 
 class Ask(BaseModel):

@@ -6,7 +6,8 @@ Hourly weather (reanalysis + archived forecast runs) for every district and stat
 - Example analytical results: [`docs/RESULTS.md`](docs/RESULTS.md)
 - Rerun / failure / late-run / correction demo output: [`docs/DEMO_OUTPUT.json`](docs/DEMO_OUTPUT.json)
 - Grid-to-district method, one page for external review: `docs/Grid_to_District_Problem_Statement.pdf`
-- Architecture diagrams: `docs/wxp_Architecture.pdf`
+- Architecture diagrams: `docs/wxp_Architecture.pdf`; plain-language guide: `docs/wxp_How_It_Works.pdf`
+- Model research log (price model v2, population weighting, station correction): [`docs/RESEARCH.md`](docs/RESEARCH.md)
 
 ## Setup
 
@@ -24,7 +25,9 @@ wxp geo                 # regions, 0.25 deg cells, land fraction, cell->region w
 wxp build               # bronze -> silver -> gold (idempotent; run it twice)
 wxp demo                # rerun, failure, late forecast run, ERA5 correction (isolated sandbox)
 wxp verify              # score ERA5 / ECMWF 28 km / ECMWF 9 km / GraphCast at 19 airports; train station correction
-wxp mcp                 # MCP backtest: naive vs gradient boosting with/without weather
+wxp mcp                 # MCP backtest v1 (5 months): naive vs gradient boosting with/without weather
+wxp mcp2                # MCP v2 (3 years): daily/state/15-min stage 1, ablations, 95% CIs, Holm-adjusted tests
+wxp eval-agent          # 12 graded questions for the chat agent (ground truth computed by SQL)
 wxp report              # regenerate docs/RESULTS.md
 pytest -q
 ```
@@ -40,9 +43,9 @@ Five pages, all built from designs.here free components (`web/src/ds/`), themed 
 | Page | What it shows |
 |---|---|
 | Overview | State KPIs (weather + Grid-India demand), district map for any variable/day (small districts hatched), ranking |
-| Region explorer | Hourly ERA5 for any district/state against the forecast as it was known at a chosen run (point-in-time) |
+| Region explorer | Hourly ERA5 for any district/state against the forecast as it was known at a chosen run (point-in-time); area- or population-weighted |
 | Forecast skill | Forecast vs ERA5 error and bias by lead day, per state |
-| Day-ahead prices | MCP backtest (naive vs models with/without weather), last week of predictions, daily prices |
+| Day-ahead prices | v2 (3 years) and v1 (5 months) backtests with intervals, stage-1 skill, learning curve, last week of predictions |
 | Data quality | Lineage, preliminary/final status per day, every DQ check that fired, low-confidence districts |
 
 The ask bar in the top centre (`⌘K` or `/`) runs `wxp ask` behind `/api/ask`; the conversation drops down under it. The left panel collapses to an icon rail (`[`). Every answer shows its data limits and the SQL lookups it made. Frontend layout: `web/README.md`.
@@ -78,15 +81,22 @@ Schedules: `deploy/crontab.txt` (local cron) and `deploy/aws/main.tf` (EventBrid
 
 ### Hosted deployment (current): one Graviton instance
 
-Live at `https://13-202-239-195.sslip.io` (basic auth; user and password in AWS Secrets Manager `wxp/dashboard`):
+Live at `https://13-202-239-195.sslip.io` (basic auth). Two logins, both in AWS Secrets Manager: the owner
+(`wxp/dashboard`) and a separate one to hand to reviewers (`wxp/dashboard_reviewer`), so the owner password is never shared:
 
 ```bash
-aws secretsmanager get-secret-value --region ap-south-1 --secret-id wxp/dashboard --query SecretString --output text
+aws secretsmanager get-secret-value --region ap-south-1 --secret-id wxp/dashboard_reviewer --query SecretString --output text
 ```
 
 - t4g.small in ap-south-1, Elastic IP, Caddy (Let's Encrypt via sslip.io + basic auth) in front of the app
-- the 5 ingestion jobs run from `/etc/cron.d/wxp` on the host (`docker exec wxp wxp job ...`); data syncs to `s3://wxp-lake-970061059570/data` nightly
-- secrets: `wxp/zai_api_key`, `wxp/dashboard`; no SSH: manage with AWS Systems Manager
+- 10 jobs from `/etc/cron.d/wxp` through `/opt/wxp/job.sh`: forecast 00z/18z/9 km, IEX, PSP, airports, ERA5
+  daily/final, weekly retrain, and a 6-hourly freshness check; data syncs to `s3://wxp-lake-970061059570/data` nightly
+- alerts: any job exiting non-zero (including a stale source found by `health`) and a failed backup publish to SNS
+  `wxp-alerts`; a $30/month budget alerts there too. Subscribe once:
+  `aws sns subscribe --region ap-south-1 --topic-arn arn:aws:sns:ap-south-1:970061059570:wxp-alerts --protocol email --notification-endpoint <you>`
+- host config (logins, job wrapper, cron) is `deploy/ec2/host-config.sh`, kept in S3 and re-applied idempotently
+- secrets: `wxp/zai_api_key`, `wxp/dashboard`, `wxp/dashboard_reviewer`; no SSH: manage with AWS Systems Manager
+- deploy without root keys: IAM user `wxp-deploy` with `deploy/aws/deploy-user-policy.json` (ECR push, SSM to this host, lake, secrets read)
 - bootstrap script: `deploy/ec2/user-data.sh`; about $20/month
 
 Update the app: `docker build --platform linux/arm64 -t wxp .`, push to ECR `wxp:latest`, then on the host

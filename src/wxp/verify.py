@@ -68,9 +68,8 @@ def _graphcast_at_stations(st: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame()
     oro = pd.read_csv(config.BRONZE / oro_m["path"]).set_index(["lat", "lon"]).elev_m
     rows = []
-    for m in man:
-        if "run=" not in m["key"]:
-            continue
+    latest = {m["key"]: m for m in man if "run=" in m["key"]}  # a re-landed run counts once
+    for m in latest.values():
         d = xr.load_dataset(config.BRONZE / m["path"])
         init = pd.Timestamp(d.attrs["init"])
         for s in st.itertuples():
@@ -131,9 +130,11 @@ def _score(g: pd.DataFrame, f: str, o: str) -> dict:
 
 
 # ------------------------------------------------------------------ fair multi-model comparison
-def compare(df: pd.DataFrame) -> pd.DataFrame:
-    f = df[(df.kind == "forecast") & df.run_time.between(*GC_RUNS) & (df.valid_time.dt.hour % 6 == 0)
+def compare(df: pd.DataFrame, runs=GC_RUNS, models: list[str] | None = None) -> pd.DataFrame:
+    f = df[(df.kind == "forecast") & df.run_time.between(*runs) & (df.valid_time.dt.hour % 6 == 0)
            & (df.lead_h > 0) & (df.lead_h <= 96)].copy()
+    if models:
+        f = f[f.model.isin(models)]
     # keep only (station, run, valid) cells every model has -> a truly common sample
     key = ["station_id", "run_time", "valid_time"]
     common = f.groupby(key).model.nunique()
@@ -259,6 +260,11 @@ def run() -> dict:
 
     df = pairs()
     cmp_ = compare(df)
+    # a longer, two-model test: GraphCast vs ECMWF 28 km on every run where both exist
+    gc_runs = df[df.model == "graphcast_small"].run_time
+    long_ = compare(df, (gc_runs.min(), gc_runs.max()), ["graphcast_small", "ecmwf_ifs025"]) if len(gc_runs) else pd.DataFrame()
+    if len(long_):
+        long_["runs"] = df[(df.model == "graphcast_small")].run_time.nunique()
     ev, model = mos(df)
     MOS_MODEL.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, MOS_MODEL)
@@ -267,6 +273,8 @@ def run() -> dict:
     con.execute("CREATE SCHEMA IF NOT EXISTS gold")
     con.execute("CREATE OR REPLACE TABLE gold.station_verification AS SELECT * FROM cmp_")
     con.execute("CREATE OR REPLACE TABLE gold.mos_evaluation AS SELECT * FROM ev")
+    if len(long_):
+        con.execute("CREATE OR REPLACE TABLE gold.station_verification_long AS SELECT * FROM long_")
     con.close()
     return {"pairs": len(df), "stations": df.station_id.nunique(), "region_mos_rows": n,
             "comparison": cmp_.round(3).to_dict("records"), "mos": ev.round(3).to_dict("records")}

@@ -609,6 +609,11 @@ def run(test_days: int = 42, last: str | None = "2026-12-07") -> dict:
         con.unregister("t_")
     pr = full[["date", "block", "delivery_start_ist", "mcp", *ms]]
     con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_predictions AS SELECT * FROM pr")
+    # trained offline (3 years of history is too heavy for the 2 GB host): the results ship as
+    # Parquet next to the other gold exports, and the API reads them when the tables are absent
+    config.GOLD_EXPORT.mkdir(parents=True, exist_ok=True)
+    for t in ("mcp_v2_metrics", "mcp_v2_stage1", "mcp_v2_stage1_block", "mcp_v2_learning_curve"):
+        con.execute(f"COPY gold.{t} TO '{config.GOLD_EXPORT / (t + '.parquet')}' (FORMAT parquet)")
     con.close()
     return {"metrics": res, "stage1": s1s, "stage1_block": b1s, "learning_curve": lc}
 

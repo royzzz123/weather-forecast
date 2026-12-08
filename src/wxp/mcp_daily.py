@@ -1,0 +1,433 @@
+"""Day-ahead price model v2: hierarchical, trained on three years instead of five months.
+
+Why: the v1 model (mcp.py) learns from Jul-Dec 2026 only - no summer peak, no monsoon onset,
+one festival season - and its stage 1 could not beat persistence. Grid-India's daily report
+has all-India and state energy back to 2023 (the 15-minute series only from mid-2026), IEX
+prices go back further, and Open-Meteo's Previous Runs API gives ex-ante ECMWF forecasts for
+the same years. So:
+
+  stage 1 (daily, 3 years): energy met, solar and wind energy for day T, all-India and as a
+          sum of state models, from population-weighted forecast weather, calendar and the
+          latest published day (T-3)
+  stage 2 (per 15-minute block): price from calendar + price lags + forecast weather at the
+          block's hour + the stage-1 predictions (out-of-fold)
+
+Information boundary is mcp.py's, unchanged: decision 10:00 IST on T-1; prices up to T-1;
+PSP up to T-3; weather from forecasts issued >= 48 h before each valid hour (lag 2, verified
+against stored single runs by `check_lagged_semantics`).
+
+Everything is evaluated by rolling origin: weekly refits, each week predicted by a model that
+saw only earlier weeks. Uncertainty: 95 % intervals by a day-block bootstrap and a
+Diebold-Mariano test against the calendar model, so "better" means better beyond noise.
+"""
+from __future__ import annotations
+
+import json
+import logging
+
+import holidays
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+from sklearn.linear_model import RidgeCV
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+from . import config, lake, mcp
+
+log = logging.getLogger(__name__)
+CAP = 10000.0  # IEX DAM price ceiling, Rs/MWh
+NODES_CSV = config.DATA / "derived" / "demand_nodes.csv"
+
+
+# ------------------------------------------------------------------ weather (lag-2 forecasts)
+def demand_nodes() -> pd.DataFrame:
+    """Frozen once chosen, so the fetched history and the live model use the same nodes."""
+    if NODES_CSV.exists():
+        return pd.read_csv(NODES_CSV)
+    from . import population
+
+    d = population.demand_nodes()
+    NODES_CSV.parent.mkdir(parents=True, exist_ok=True)
+    d.to_csv(NODES_CSV, index=False)
+    return d
+
+
+def supply_nodes() -> pd.DataFrame:
+    rows = [{"kind": "solar", "name": n, "lat": round(config.MCP_POINTS[n][0] * 4) / 4, "lon": round(config.MCP_POINTS[n][1] * 4) / 4}
+            for n in config.MCP_SOLAR_POINTS]
+    rows += [{"kind": "wind", "name": n, "lat": round(config.MCP_POINTS[n][0] * 4) / 4, "lon": round(config.MCP_POINTS[n][1] * 4) / 4}
+             for n in config.MCP_WIND_POINTS]
+    return pd.DataFrame(rows)
+
+
+def all_nodes() -> list[tuple[float, float]]:
+    pts = {(float(r.lat), float(r.lon)) for r in demand_nodes().itertuples()}
+    pts |= {(float(r.lat), float(r.lon)) for r in supply_nodes().itertuples()}
+    return sorted(pts)
+
+
+def ingest_lagged() -> int:
+    """Bronze om_prev -> silver.forecast_lagged (one row per node, valid hour and lag)."""
+    frames = []
+    for m in lake.manifest():
+        if m["source"] != "om_prev":
+            continue
+        body = json.loads((config.BRONZE / m["path"]).read_bytes())
+        body = body if isinstance(body, list) else [body]
+        lag = m["lag_days"]
+        for (lat, lon), loc in zip(m["points"], body):
+            h = loc["hourly"]
+            df = pd.DataFrame({config.VAR_MAP[v]: h.get(f"{v}_previous_day{lag}") for v in config.LAGGED_VARS})
+            df["valid_time"] = pd.to_datetime(h["time"])
+            df["lat"], df["lon"], df["lag_days"] = lat, lon, lag
+            df["fetched_at"] = pd.Timestamp(m["fetched_at"]).tz_localize(None)
+            frames.append(df)
+    if not frames:
+        return 0
+    df = pd.concat(frames, ignore_index=True)
+    df = df.sort_values("fetched_at").drop_duplicates(["lat", "lon", "lag_days", "valid_time"], keep="last")
+    con = lake.connect()
+    con.execute("CREATE SCHEMA IF NOT EXISTS silver")
+    con.execute("CREATE OR REPLACE TABLE silver.forecast_lagged AS SELECT * EXCLUDE (fetched_at) FROM df")
+    con.close()
+    return len(df)
+
+
+def check_lagged_semantics() -> pd.DataFrame:
+    """Which issued run does a lag-2 value come from? Compare with the single runs we stored:
+    the run whose values match best is the one Open-Meteo used. Every candidate must be
+    published (run + 8 h) before the 10:00 IST decision for the day the hour falls in."""
+    con = lake.connect(read_only=True)
+    lg = con.execute("SELECT lat, lon, valid_time, t2m_c FROM silver.forecast_lagged WHERE lag_days = 2").df()
+    nodes = pd.DataFrame(mcp_nodes_grid(), columns=["lat", "lon", "grid_id"])
+    fc = con.execute("""SELECT run_time, grid_id, valid_time, t2m_c FROM silver.forecast_hourly
+                        WHERE model = 'ecmwf_ifs025' AND grid_id IN (SELECT unnest(?))""", [nodes.grid_id.tolist()]).df()
+    con.close()
+    fc = fc.merge(nodes, on="grid_id")
+    m = lg.merge(fc, on=["lat", "lon", "valid_time"], suffixes=("_lag", "_run"))
+    m["age_h"] = (m.valid_time - m.run_time) / pd.Timedelta("1h")
+    m["abs_diff"] = (m.t2m_c_lag - m.t2m_c_run).abs()
+    return m.groupby(pd.cut(m.age_h, [0, 24, 36, 42, 48, 54, 60, 72, 96])).abs_diff.agg(["mean", "median", "count"]).reset_index()
+
+
+def mcp_nodes_grid():
+    from . import geo
+
+    return [(la, lo, geo.grid_id(la, lo)) for la, lo in all_nodes()]
+
+
+def hourly_weather() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """National and per-state population-weighted weather per UTC hour, plus solar/wind
+    resource at the supply nodes. All from lag-2 forecasts."""
+    con = lake.connect(read_only=True)
+    try:
+        w = con.execute("SELECT * FROM silver.forecast_lagged WHERE lag_days = 2").df()
+    except Exception:
+        con.close()
+        return pd.DataFrame(), pd.DataFrame()
+    con.close()
+    dn = demand_nodes()
+    d = w.merge(dn[["state", "lat", "lon", "w_in_state", "w_national"]], on=["lat", "lon"])
+    d["rh"] = 100 * np.exp(17.625 * d.d2m_c / (243.04 + d.d2m_c) - 17.625 * d.t2m_c / (243.04 + d.t2m_c))
+    d["cdd"] = (d.t2m_c - 24).clip(lower=0)
+    # humid heat drives air-conditioning more than dry heat: a simple temperature-humidity index
+    d["thi"] = d.t2m_c - 0.55 * (1 - d.rh / 100) * (d.t2m_c - 14.5)
+
+    def wmean(g, col, wcol):
+        return (g[col] * g[wcol]).sum() / g.loc[g[col].notna(), wcol].sum()
+
+    nat = d.groupby("valid_time").apply(lambda g: pd.Series({
+        "w_temp_pop": wmean(g, "t2m_c", "w_national"), "w_cdd_pop": wmean(g, "cdd", "w_national"),
+        "w_thi_pop": wmean(g, "thi", "w_national"), "w_rh_pop": wmean(g, "rh", "w_national"),
+        "w_rain_pop": wmean(g, "precip_mm", "w_national")}), include_groups=False).reset_index()
+    sup = supply_nodes()
+    s = w.merge(sup, on=["lat", "lon"])
+    sol = s[s.kind == "solar"].groupby("valid_time").agg(w_ghi_solar=("ghi_wm2", "mean"), w_cloud_solar=("cloud_pct", "mean"))
+    wnd = s[s.kind == "wind"].groupby("valid_time").agg(w_ws100_wind=("ws100_ms", "mean"))
+    out = nat.merge(sol.reset_index(), on="valid_time", how="left").merge(wnd.reset_index(), on="valid_time", how="left")
+    out["w_wind_power"] = out.w_ws100_wind.clip(upper=13) ** 3
+    st = d.groupby(["valid_time", "state"]).apply(lambda g: wmean(g, "cdd", "w_in_state"), include_groups=False).rename("cdd")
+    return out, st.reset_index()
+
+
+def daily_weather(hourly: pd.DataFrame, state_hourly: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Aggregate to IST days (the delivery day)."""
+    h = hourly.assign(date=(hourly.valid_time + pd.Timedelta(minutes=330)).dt.normalize())
+    day = h.groupby("date").agg(
+        dw_temp_mean=("w_temp_pop", "mean"), dw_temp_max=("w_temp_pop", "max"), dw_cdd=("w_cdd_pop", "sum"),
+        dw_thi_max=("w_thi_pop", "max"), dw_rain=("w_rain_pop", "sum"), dw_ghi=("w_ghi_solar", "sum"),
+        dw_cloud=("w_cloud_solar", "mean"), dw_wind_power=("w_wind_power", "mean")).reset_index()
+    sh = state_hourly.assign(date=(state_hourly.valid_time + pd.Timedelta(minutes=330)).dt.normalize())
+    sday = sh.groupby(["date", "state"]).cdd.sum().rename("dw_cdd_state").reset_index()
+    return day, sday
+
+
+# ------------------------------------------------------------------ stage 1: daily system state
+S1_TARGETS = {"energy_met_mu": "energy", "solar_mu": "solar", "wind_mu": "wind"}
+
+
+def _calendar(dates: pd.Series) -> pd.DataFrame:
+    hol = holidays.India(years=range(2022, 2028))
+    doy = dates.dt.dayofyear
+    return pd.DataFrame({"dow": dates.dt.dayofweek, "holiday": dates.dt.date.map(lambda d: d in hol).astype(int),
+                         "doy_sin": np.sin(2 * np.pi * doy / 365.25), "doy_cos": np.cos(2 * np.pi * doy / 365.25)})
+
+
+def stage1_frame() -> pd.DataFrame:
+    con = lake.connect(read_only=True)
+    sysd = con.execute("SELECT date, energy_met_mu, solar_mu, wind_mu, max_demand_mw FROM silver.psp_allindia_daily ORDER BY date").df()
+    con.close()
+    hourly, state_hourly = hourly_weather() if _has_lagged() else (pd.DataFrame(), pd.DataFrame())
+    days = pd.DataFrame({"date": pd.date_range(sysd.date.min(), sysd.date.max() + pd.Timedelta(days=4), freq="D")})
+    df = days.merge(sysd, on="date", how="left")
+    df = pd.concat([df, _calendar(df.date)], axis=1)
+    df["psp_day"] = df.date.map(mcp.latest_psp_day)
+    k = int((df.date - df.psp_day).dt.days.mode()[0])  # 3: the latest published day
+    for c in ["energy_met_mu", "solar_mu", "wind_mu", "max_demand_mw"]:
+        s = df.set_index("date")[c]
+        df[f"lag_{c}"] = df.date.map(s.shift(k, freq="D"))
+        df[f"wk_{c}"] = df.date.map(s.shift(7, freq="D"))
+        df[f"wk2_{c}"] = df.date.map(s.shift(14, freq="D"))
+    df["lag_dow"] = df.dow.shift(k)
+    if len(hourly):
+        dw, _ = daily_weather(hourly, state_hourly)
+        df = df.merge(dw, on="date", how="left")
+        lagw = dw.assign(date=dw.date + pd.Timedelta(days=k)).add_suffix("_lagday").rename(columns={"date_lagday": "date"})
+        df = df.merge(lagw, on="date", how="left")
+        for c in [c for c in dw.columns if c.startswith("dw_")]:
+            df[f"d_{c}"] = df[c] - df[f"{c}_lagday"]
+    return df
+
+
+def _has_lagged() -> bool:
+    con = lake.connect(read_only=True)
+    try:
+        return con.execute("SELECT count(*) FROM silver.forecast_lagged").fetchone()[0] > 0
+    except Exception:
+        return False
+    finally:
+        con.close()
+
+
+S1_BASE = ["dow", "lag_dow", "holiday", "doy_sin", "doy_cos"]
+S1_WX = {"energy_met_mu": ["dw_temp_mean", "dw_temp_max", "dw_cdd", "dw_thi_max", "dw_rain", "d_dw_temp_mean", "d_dw_cdd", "d_dw_thi_max", "d_dw_rain"],
+         "solar_mu": ["dw_ghi", "dw_cloud", "d_dw_ghi", "d_dw_cloud"],
+         "wind_mu": ["dw_wind_power", "d_dw_wind_power"]}
+
+
+def _gbm_reg(loss="squared_error", **kw):
+    p = dict(max_iter=300, learning_rate=0.04, max_leaf_nodes=15, min_samples_leaf=40, l2_regularization=1.0, random_state=0)
+    p.update(kw)
+    return HistGradientBoostingRegressor(loss=loss, **p)
+
+
+def stage1_oof(df: pd.DataFrame, first_test: pd.Timestamp, use_weather: bool = True) -> pd.DataFrame:
+    """Out-of-fold daily predictions from `first_test` on: weekly expanding refits.
+    For each target: persistence (T-3), seasonal naive (T-7), GBM and ridge on the change from
+    T-3, and an equal blend of the two learned models."""
+    df = df.copy()
+    weeks = pd.date_range(first_test, df.date.max(), freq="7D")
+    for tgt in S1_TARGETS:
+        lag, wk = f"lag_{tgt}", f"wk_{tgt}"
+        feats = S1_BASE + [lag, wk, f"wk2_{tgt}"] + ([f for f in S1_WX[tgt] if f in df] if use_weather else [])
+        df[f"p1_{tgt}_persist"] = df[lag]
+        df[f"p1_{tgt}_week"] = df[wk]
+        for name in ("gbm", "ridge"):
+            df[f"p1_{tgt}_{name}"] = np.nan
+        for w0 in weeks:
+            idx = (df.date >= w0) & (df.date < w0 + pd.Timedelta(days=7))
+            tr = df[(df.date < w0 - pd.Timedelta(days=3)) & df[tgt].notna() & df[lag].notna() & df[wk].notna()]
+            if len(tr) < 120 or not idx.any():
+                continue
+            y = tr[tgt] - tr[lag]
+            g = _gbm_reg().fit(tr[feats], y)
+            df.loc[idx, f"p1_{tgt}_gbm"] = g.predict(df.loc[idx, feats]) + df.loc[idx, lag]
+            Xr = tr[feats].fillna(tr[feats].median())
+            r = make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-2, 3, 12))).fit(Xr, y)
+            df.loc[idx, f"p1_{tgt}_ridge"] = r.predict(df.loc[idx, feats].fillna(tr[feats].median())) + df.loc[idx, lag]
+        df[f"p1_{tgt}_blend"] = df[[f"p1_{tgt}_gbm", f"p1_{tgt}_ridge"]].mean(axis=1, skipna=False)
+    return df
+
+
+def stage1_scores(df: pd.DataFrame, test_from: pd.Timestamp) -> pd.DataFrame:
+    rows = []
+    for tgt in S1_TARGETS:
+        cols = [c for c in df if c.startswith(f"p1_{tgt}_")]
+        d = df[(df.date >= test_from) & df[tgt].notna()].dropna(subset=cols)
+        for c in cols:
+            e = d[c] - d[tgt]
+            rows.append({"target": tgt, "model": c.split("_")[-1], "mae": e.abs().mean(), "mape_pct": 100 * (e.abs() / d[tgt]).mean(),
+                         "bias": e.mean(), "n_days": len(d)})
+    return pd.DataFrame(rows)
+
+
+# ------------------------------------------------------------------ stage 2: price per block
+def price_frame() -> pd.DataFrame:
+    """The 15-minute price table with every price-side feature mcp.py uses (prices up to T-1,
+    bid ratio of T-1) plus season terms."""
+    con = lake.connect(read_only=True)
+    p = con.execute("SELECT date, block, delivery_start_ist, mcp, purchase_bid, sell_bid FROM silver.iex_dam_15min ORDER BY 1, 2").df()
+    con.close()
+    wide = p.pivot(index="date", columns="block", values="mcp")
+    df = p.copy()
+    for lag in (1, 2, 7, 14):
+        df = df.merge(wide.shift(lag, freq="D").stack().rename(f"mcp_d{lag}").reset_index(), on=["date", "block"], how="left")
+    for name, f in (("mean", "mean"), ("max", "max"), ("min", "min")):
+        df = df.merge(getattr(wide, f)(axis=1).shift(1, freq="D").rename(f"mcp_d1_{name}").reset_index(), on="date", how="left")
+    capshare = (wide >= CAP - 1).mean(axis=1)
+    df = df.merge(capshare.shift(1, freq="D").rename("cap_share_d1").reset_index(), on="date", how="left")
+    df = df.merge((wide >= CAP - 1).rolling(7).mean().shift(1, freq="D").stack().rename("cap_rate_blk7").reset_index(),
+                  on=["date", "block"], how="left")
+    df["hour"] = (df.block - 1) // 4
+    df = pd.concat([df, _calendar(df.date).drop(columns=[])], axis=1)
+    b = p.assign(date=p.date + pd.Timedelta(days=1), bid_ratio_d1=p.sell_bid / p.purchase_bid)[["date", "block", "bid_ratio_d1"]]
+    df = df.merge(b, on=["date", "block"], how="left")
+    df["valid_hour_utc"] = (df.delivery_start_ist - pd.Timedelta(minutes=330)).dt.floor("h")
+    return df
+
+
+PRICE_BASE = ["block", "hour", "dow", "holiday", "doy_sin", "doy_cos", "mcp_d1", "mcp_d2", "mcp_d7", "mcp_d14",
+              "mcp_d1_mean", "mcp_d1_max", "mcp_d1_min", "cap_share_d1", "cap_rate_blk7", "bid_ratio_d1"]
+PRICE_WX = ["w_temp_pop", "w_cdd_pop", "w_thi_pop", "w_rain_pop", "w_ghi_solar", "w_cloud_solar", "w_ws100_wind", "w_wind_power"]
+
+
+S1_WARMUP_DAYS = 180
+
+
+def build() -> pd.DataFrame:
+    # stage-1 predictions are out-of-fold over the whole history (after a warm-up), so the
+    # price model trains on the same kind of noisy stage-1 inputs it will see when deployed
+    f = stage1_frame()
+    s1 = stage1_oof(f, f.date.min() + pd.Timedelta(days=S1_WARMUP_DAYS))
+    df = price_frame()
+    if _has_lagged():
+        hourly, _ = hourly_weather()
+        df = df.merge(hourly.rename(columns={"valid_time": "valid_hour_utc"}), on="valid_hour_utc", how="left")
+    keep = ["date"] + [c for c in s1 if c.startswith(("p1_", "lag_", "wk_"))] + list(S1_TARGETS) + ["max_demand_mw"]
+    df = df.merge(s1[keep], on="date", how="left")
+    # the stage-1 inputs the price model sees: the chosen stage-1 prediction and its change
+    for tgt, short in S1_TARGETS.items():
+        df[f"s1_{short}"] = df[f"p1_{tgt}_blend"]
+        df[f"s1_{short}_chg"] = df[f"s1_{short}"] - df[f"lag_{tgt}"]
+        df[f"or_{short}"] = df[tgt]  # oracle: the actual of T (upper bound only)
+    df["s1_net"] = df.s1_energy - df.s1_solar - df.s1_wind
+    df["s1_net_chg"] = df.s1_net - (df.lag_energy_met_mu - df.lag_solar_mu - df.lag_wind_mu)
+    df["or_net"] = df.or_energy - df.or_solar - df.or_wind
+    return df
+
+
+S1_FEATS = ["s1_energy", "s1_solar", "s1_wind", "s1_net", "s1_energy_chg", "s1_net_chg", "lag_energy_met_mu", "lag_max_demand_mw"]
+OR_FEATS = ["or_energy", "or_solar", "or_wind", "or_net", "lag_energy_met_mu", "lag_max_demand_mw"]
+
+
+def variants(has_wx: bool) -> dict:
+    wx = PRICE_WX if has_wx else []
+    return {
+        "gbm_calendar": dict(feats=PRICE_BASE),
+        "gbm_weather": dict(feats=PRICE_BASE + wx),
+        "gbm_causal": dict(feats=PRICE_BASE + wx + S1_FEATS),
+        "gbm_causal_recency": dict(feats=PRICE_BASE + wx + S1_FEATS, half_life_days=365),
+        "gbm_causal_capaware": dict(feats=PRICE_BASE + wx + S1_FEATS, capaware=True),
+        "gbm_causal_oracle": dict(feats=PRICE_BASE + wx + OR_FEATS),
+    }
+
+
+def _fit_predict(tr: pd.DataFrame, te: pd.DataFrame, feats, half_life_days=None, capaware=False) -> np.ndarray:
+    sw = None
+    if half_life_days:
+        age = (tr.date.max() - tr.date).dt.days
+        sw = 0.5 ** (age / half_life_days)
+    m = _gbm_reg("absolute_error", min_samples_leaf=80).fit(tr[feats], tr.mcp, sample_weight=sw)
+    pred = m.predict(te[feats])
+    if capaware:
+        # censored target: a separate classifier for "clears at the cap"; where it is more likely
+        # than not, the median (the MAE-optimal point forecast) is the cap itself
+        c = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=80,
+                                           random_state=0).fit(tr[feats], tr.mcp >= CAP - 1, sample_weight=sw)
+        pred = np.where(c.predict_proba(te[feats])[:, 1] > 0.5, CAP, pred)
+    return np.clip(pred, 0, CAP)
+
+
+def backtest(test_days: int = 42, refit_every: int = 7, train_days: int | None = None, models: list[str] | None = None,
+             last: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Rolling origin over the last `test_days` priced days. `train_days` limits the history
+    (the 5-month ablation); None = everything before the test week."""
+    p = price_frame()
+    last = pd.Timestamp(last) if last is not None else p.dropna(subset=["mcp"]).date.max()
+    first_test = last - pd.Timedelta(days=test_days - 1)
+    df = build().dropna(subset=["mcp", "mcp_d14"])
+    has_wx = df.w_temp_pop.notna().any() if "w_temp_pop" in df else False
+    V = variants(has_wx)
+    models = models or list(V)
+    out = []
+    for w0 in pd.date_range(first_test, last, freq=f"{refit_every}D"):
+        te = df[(df.date >= w0) & (df.date < w0 + pd.Timedelta(days=refit_every)) & (df.date <= last)].copy()
+        tr = df[df.date < w0 - pd.Timedelta(days=1)]  # T-1's price is known, T's is not: train on <= T-2 targets
+        if train_days:
+            tr = tr[tr.date >= w0 - pd.Timedelta(days=train_days)]
+        te["naive_d1"], te["naive_d7"] = te.mcp_d1, te.mcp_d7
+        for name in models:
+            v = V[name]
+            te[name] = _fit_predict(tr, te, v["feats"], v.get("half_life_days"), v.get("capaware", False))
+        out.append(te)
+    p = pd.concat(out)
+    p["ens_mean"] = p[["gbm_calendar", "gbm_weather", "gbm_causal"]].mean(axis=1) if {"gbm_weather", "gbm_causal"} <= set(p) else np.nan
+    return p
+
+
+# ------------------------------------------------------------------ evaluation with uncertainty
+def score(p: pd.DataFrame, models: list[str], ref: str = "gbm_calendar", n_boot: int = 1000) -> pd.DataFrame:
+    """Arborum's metrics plus 95 % CIs (day-block bootstrap: blocks within a day are correlated)
+    and a Diebold-Mariano test of each model's absolute error against `ref`."""
+    from scipy import stats
+
+    d = p.dropna(subset=models + ["mcp"])
+    rng = np.random.default_rng(0)
+    days = d.date.unique()
+    ae = {m: (d[m] - d.mcp).abs() for m in models}
+    daily = pd.DataFrame({m: ae[m].groupby(d.date).mean() for m in models})
+    boots = np.array([daily.loc[rng.choice(days, len(days))].mean().values for _ in range(n_boot)])
+    base = mcp.metrics(d, models).set_index("model")
+    rows = []
+    for i, m in enumerate(models):
+        lo, hi = np.percentile(boots[:, i], [2.5, 97.5]) / 10
+        row = {"model": m, **base.loc[m].to_dict(), "mae_ci_lo": lo, "mae_ci_hi": hi}
+        if m != ref and ref in daily:
+            dl = daily[m] - daily[ref]  # daily loss differential (DM on day means: robust to intraday correlation)
+            t = dl.mean() / (dl.std(ddof=1) / np.sqrt(len(dl)))
+            row["dm_vs_ref_t"] = t
+            row["dm_vs_ref_p"] = 2 * (1 - stats.t.cdf(abs(t), len(dl) - 1))
+        rows.append(row)
+    return pd.DataFrame(rows).sort_values("mae_paise_kwh")
+
+
+def run(test_days: int = 42) -> dict:
+    """Headline experiments, written to gold for the dashboard and docs."""
+    ingest_lagged()
+    models_all = ["naive_d1", "naive_d7", *variants(True), "ens_mean"]
+    full = backtest(test_days)
+    ms = [m for m in models_all if m in full and full[m].notna().any()]
+    res_full = score(full, ms).assign(history="full (Oct 2023 on)")
+    short = backtest(test_days, train_days=158, models=["gbm_calendar", "gbm_causal"])
+    res_short = score(short, ["gbm_calendar", "gbm_causal"]).assign(history="5 months")
+    s1 = stage1_oof(stage1_frame(), full.date.min())
+    s1s = stage1_scores(s1, full.date.min())
+    con = lake.connect()
+    con.execute("CREATE SCHEMA IF NOT EXISTS gold")
+    res = pd.concat([res_full, res_short], ignore_index=True)
+    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_metrics AS SELECT * FROM res")
+    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_stage1 AS SELECT * FROM s1s")
+    keep = ["date", "block", "delivery_start_ist", "mcp", *ms]
+    pr = full[keep]
+    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_predictions AS SELECT * FROM pr")
+    con.close()
+    return {"metrics": res, "stage1": s1s}
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    out = run()
+    pd.set_option("display.width", 250)
+    print(out["metrics"].round(2).to_string(index=False))
+    print(out["stage1"].round(2).to_string(index=False))

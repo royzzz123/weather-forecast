@@ -109,6 +109,35 @@ def fetch_run(points, run: datetime, tag: str, forecast_days: int = config.FOREC
     return failed
 
 
+def fetch_lagged(points, start: date, end: date, tag: str, lag_days: int = 2, model: str = config.FORECAST_MODEL) -> list[str]:
+    """Forecasts issued `lag_days` before each valid hour (Open-Meteo Previous Runs API), in
+    <= 92-day windows. With lag 2 every value comes from a run at least 48 h older than the hour
+    it forecasts; mcp_daily checks this against stored single runs before trusting it."""
+    failed = []
+    hourly = ",".join(f"{v}_previous_day{lag_days}" for v in config.LAGGED_VARS)
+    d = start
+    while d <= end:
+        e = min(d + timedelta(days=91), end)
+        for b, pts in _batches(points, 50):
+            key = f"{tag}/lag={lag_days}/{model}/{d}_{e}/b{b:03d}"
+            if _have("om_prev", key):
+                continue
+            params = {**_om_params(pts, {"models": model, "start_date": str(d), "end_date": str(e)}), "hourly": hourly}
+            try:
+                r = _get(config.OM_PREVIOUS_RUNS, params)
+                body = r.json()
+                if isinstance(body, dict) and body.get("error"):
+                    raise RuntimeError(body.get("reason"))
+                lake.land("om_prev", key, r.content, "json", {"url": config.OM_PREVIOUS_RUNS, "params": params, "points": pts,
+                                                             "lag_days": lag_days, "model": model, "elevation_mode": "cell"})
+            except Exception as ex:
+                log.error("lagged %s failed: %s", key, ex)
+                failed.append(key)
+            time.sleep(config.OM_PAUSE_PER_LOC_S * len(pts))
+        d = e + timedelta(days=1)
+    return failed
+
+
 def run_times(start: date, end: date) -> list[datetime]:
     d0 = start - timedelta(days=config.RUN_LOOKBACK_DAYS)
     return [datetime(d.year, d.month, d.day, config.RUN_HOUR_UTC) for d in (d0 + timedelta(days=i) for i in range((end - d0).days + 1))]

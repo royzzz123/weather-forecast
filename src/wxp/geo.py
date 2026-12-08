@@ -12,6 +12,7 @@ aggregation is then a join.
 from __future__ import annotations
 
 import json
+import logging
 
 import geopandas as gpd
 import numpy as np
@@ -19,6 +20,8 @@ import pandas as pd
 from shapely.geometry import box
 
 from . import config, lake
+
+log = logging.getLogger(__name__)
 
 B = config.BRONZE / "boundaries"
 H = config.GRID_RES / 2
@@ -134,7 +137,15 @@ def build_weights(regions: gpd.GeoDataFrame, cells: gpd.GeoDataFrame) -> pd.Data
     mos = dem.Mosaic()
     ov_ll = ov.to_crs("EPSG:4326")
     ov["h_terrain_m"] = [mos.mean_in(g)[0] for g in ov_ll.geometry]
-    w = ov[["region_id", "grid_id", "overlap_km2", "land_frac", "cell_km2", "h_terrain_m"]].copy()
+    # people living in each overlap (WorldPop 1 km): weights for the population-weighted columns
+    from . import population
+    try:
+        pop = population.Raster()
+        ov["pop"] = [pop.sum_in(g) for g in ov_ll.geometry]
+    except StopIteration:
+        log.warning("WorldPop raster not landed (python -m wxp.population); population weights left empty")
+        ov["pop"] = np.nan
+    w = ov[["region_id", "grid_id", "overlap_km2", "land_frac", "cell_km2", "h_terrain_m", "pop"]].copy()
     w["w_area"] = w.overlap_km2
     w["w_land"] = w.overlap_km2 * w.land_frac
     w["boundary_version"] = config.BOUNDARY["version"]
@@ -154,6 +165,7 @@ def region_quality(regions: gpd.GeoDataFrame, w: pd.DataFrame) -> pd.DataFrame:
             "n_eff_cells": g.w_area.apply(kish),
             "land_share": g.w_land.sum() / g.w_area.sum(),
             "median_cell_km2": g.cell_km2.median(),
+            "population": g["pop"].sum(min_count=1) if "pop" in w else np.nan,
         }
     ).reset_index()
     q = regions[["region_id", "area_km2"]].merge(q, on="region_id", how="left")
@@ -164,7 +176,7 @@ def region_quality(regions: gpd.GeoDataFrame, w: pd.DataFrame) -> pd.DataFrame:
     q["confidence"] = np.select(
         [q.area_in_cells < 1.0, q.area_in_cells < 4.0], ["low", "medium"], "high"
     )
-    return q[["region_id", "n_cells", "n_eff_cells", "land_share", "area_in_cells", "sub_grid", "land_fallback", "confidence"]]
+    return q[["region_id", "population", "n_cells", "n_eff_cells", "land_share", "area_in_cells", "sub_grid", "land_fallback", "confidence"]]
 
 
 def build_and_store() -> dict:

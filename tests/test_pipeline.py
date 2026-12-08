@@ -134,3 +134,33 @@ def test_height_correction_direction():
     con.close()
     assert d.set_index("region_name").loc["Idukki", "delta"] < -0.5
     assert abs(d.set_index("region_name").loc["Mumbai", "delta"]) < 0.2
+
+
+def test_price_predictions_respect_the_cap():
+    """The DAM clears in [0, 10000] Rs/MWh; a point forecast outside it is never better."""
+    from wxp import mcp_daily
+
+    rng = np.random.default_rng(0)
+    n = 600
+    tr = pd.DataFrame({"x": rng.normal(size=n), "date": pd.Timestamp("2026-01-01") + pd.to_timedelta(rng.integers(0, 60, n), "D")})
+    tr["mcp"] = np.clip(6000 + 6000 * tr.x, 0, mcp_daily.CAP)
+    te = pd.DataFrame({"x": [-5.0, 0.0, 5.0]})
+    p = mcp_daily._fit_predict(tr, te, ["x"], capaware=True)
+    assert p.min() >= 0 and p.max() <= mcp_daily.CAP
+    assert p[2] == mcp_daily.CAP  # deep in the capped region the classifier says "cap"
+
+
+def test_score_detects_a_real_improvement():
+    """Day-block bootstrap + Diebold-Mariano: a model with half the error must test as better."""
+    from wxp import mcp_daily
+
+    rng = np.random.default_rng(1)
+    days = pd.date_range("2026-01-01", periods=40)
+    p = pd.DataFrame({"date": np.repeat(days, 96), "block": np.tile(np.arange(1, 97), 40)})
+    p["mcp"] = 5000.0
+    p["gbm_calendar"] = p.mcp + rng.normal(0, 800, len(p))
+    p["better"] = p.mcp + rng.normal(0, 400, len(p))
+    s = mcp_daily.score(p, ["gbm_calendar", "better"], n_boot=200).set_index("model")
+    assert s.loc["better", "mae_paise_kwh"] < s.loc["gbm_calendar", "mae_paise_kwh"]
+    assert s.loc["better", "dm_vs_ref_p"] < 0.01
+    assert s.loc["better", "mae_ci_hi"] < s.loc["gbm_calendar", "mae_ci_lo"]

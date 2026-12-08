@@ -29,6 +29,10 @@ EQUAL_AREA_CRS = "+proj=aea +lat_0=22 +lon_0=80 +lat_1=12 +lat_2=28 +datum=WGS84
 # ---- sources -------------------------------------------------------------
 OM_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
 OM_SINGLE_RUN = "https://single-runs-api.open-meteo.com/v1/forecast"
+# Forecasts as issued N days before each valid time, stitched into a continuous series: years
+# of ex-ante weather for model training at a fraction of the cost of individual runs.
+OM_PREVIOUS_RUNS = "https://previous-runs-api.open-meteo.com/v1/forecast"
+LAGGED_VARS = ["temperature_2m", "dewpoint_2m", "precipitation", "cloud_cover", "shortwave_radiation", "wind_speed_100m"]
 REANALYSIS_MODEL = "era5"
 FORECAST_MODEL = "ecmwf_ifs025"
 OM_VARS = [

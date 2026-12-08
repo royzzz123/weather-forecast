@@ -33,6 +33,9 @@ def main(argv=None) -> None:
     q = sub.add_parser("ask", help="question answering over the curated data")
     q.add_argument("question", nargs="+")
     sub.add_parser("report", help="example analytical results -> docs/RESULTS.md")
+    ev = sub.add_parser("eval-agent", help="graded questions for the chat agent -> gold.agent_eval")
+    ev.add_argument("ids", nargs="*")
+    sub.add_parser("mcp2", help="MCP v2: 3-year hierarchical model, ablations with CIs -> gold.mcp_v2_*")
     sv = sub.add_parser("serve", help="dashboard + API on http://localhost:8000")
     sv.add_argument("--port", type=int, default=8000)
     sv.add_argument("--host", default="127.0.0.1")
@@ -88,6 +91,15 @@ def main(argv=None) -> None:
         import uvicorn
         uvicorn.run("wxp.api:app", host=args.host, port=args.port)
         return
+    elif args.cmd == "eval-agent":
+        from . import agent_eval
+        df = agent_eval.run(args.ids or None)
+        print(df[["case", "check", "passed", "expected", "n_steps", "seconds"]].to_string(index=False))
+        print(f"passed {int(df.passed.sum())}/{len(df)}")
+        return
+    elif args.cmd == "mcp2":
+        from . import mcp_daily
+        out = {k: v.round(3).to_dict("records") for k, v in mcp_daily.run().items()}
     elif args.cmd == "report":
         from . import report
         out = report.write()

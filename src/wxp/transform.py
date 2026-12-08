@@ -297,11 +297,18 @@ def _agg_exprs(src: str) -> str:
     wl = "CASE WHEN q.land_fallback THEN w.w_area ELSE w.w_land END"
     parts.append(f"sum({wl} * {src}.t2m_c) / nullif(sum(CASE WHEN {src}.t2m_c IS NOT NULL THEN {wl} END), 0) AS t2m_c_cell")
     parts.append(f"sum({wl} * w.h_terrain_m) / nullif(sum({wl}), 0) AS terrain_m")
+    # population-weighted temperature and dewpoint (what the people of the region experienced)
+    dz = f"coalesce(w.h_terrain_m - {src}.cell_elev_m, 0)"
+    for v, lapse in (("t2m_c", LAPSE_T), ("d2m_c", LAPSE_TD)):
+        x = f"({src}.{v} - {lapse} * {dz})"
+        parts.append(f"sum(w.pop * {x}) / nullif(sum(CASE WHEN {x} IS NOT NULL THEN w.pop END), 0) AS {v}_pop")
     return ",\n  ".join(parts)
 
 
 RH_FROM_T_TD = ("least(100, 100 * exp(17.625 * d2m_c / (243.04 + d2m_c) - 17.625 * t2m_c / (243.04 + t2m_c)))"
                 " AS rh2m_pct")
+RH_POP = ("least(100, 100 * exp(17.625 * d2m_c_pop / (243.04 + d2m_c_pop) - 17.625 * t2m_c_pop / (243.04 + t2m_c_pop)))"
+          " AS rh2m_pct_pop")
 
 
 def build_gold() -> dict:
@@ -310,7 +317,7 @@ def build_gold() -> dict:
     q = "silver.region"
     con.execute(
         f"""CREATE OR REPLACE TABLE gold.region_actual_hourly AS
-        SELECT *, {RH_FROM_T_TD} FROM (
+        SELECT *, {RH_FROM_T_TD}, {RH_POP} FROM (
         SELECT w.region_id, any_value(q.name) AS region_name, any_value(q.region_type) AS region_type,
           any_value(q.state) AS state, r.valid_time AS valid_time_utc,
           r.valid_time + INTERVAL 330 MINUTE AS valid_time_ist,
@@ -331,7 +338,7 @@ def build_gold() -> dict:
     )
     con.execute(
         f"""CREATE OR REPLACE TABLE gold.region_forecast_hourly AS
-        SELECT *, {RH_FROM_T_TD} FROM (
+        SELECT *, {RH_FROM_T_TD}, {RH_POP} FROM (
         SELECT w.region_id, any_value(q.name) AS region_name, f.model, f.run_time, f.valid_time AS valid_time_utc,
           f.lead_h, f.run_time + INTERVAL {RUN_AVAILABLE_AFTER_H} HOUR AS available_at,
           {_agg_exprs('f')},

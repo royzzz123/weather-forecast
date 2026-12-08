@@ -97,6 +97,32 @@ def _parse(path) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+DAILY_ROWS = {  # label prefix in the "All India and Regional level" block -> column
+    "Demand Met during Evening Peak": "evening_peak_mw",
+    "Energy Met": "energy_met_mu",
+    "Hydro Gen": "hydro_mu",
+    "Wind Gen": "wind_mu",
+    "Solar Gen": "solar_mu",
+    "Energy Shortage": "energy_shortage_mu",
+    "Maximum Demand Met During the Day": "max_demand_mw",
+}
+
+
+def _parse_allindia(path) -> dict:
+    """All-India daily totals (section A, TOTAL column). Present in every report layout since
+    2023, unlike the 15-minute TimeSeries sheet (from mid-2026)."""
+    raw = pd.read_excel(path, sheet_name="MOP_E", header=None)
+    head = raw.index[raw.apply(lambda r: r.astype(str).str.strip().eq("TOTAL").any(), axis=1)][0]
+    col = int(raw.loc[head].astype(str).str.strip().eq("TOTAL").values.nonzero()[0][0])
+    out = {}
+    for i in range(head + 1, head + 14):
+        label = str(raw.iat[i, 0]).strip()
+        for prefix, name in DAILY_ROWS.items():
+            if label.startswith(prefix) and name not in out:
+                out[name] = pd.to_numeric(raw.iat[i, col], errors="coerce")
+    return out
+
+
 TS_COLS = {"demand_mw": "DEMAND", "wind_mw": "WIND", "solar_mw": "SOLAR", "hydro_mw": "HYDRO",
            "thermal_mw": "THERMAL", "gas_mw": "GAS", "net_demand_mw": "NET DEMAND"}
 
@@ -122,7 +148,7 @@ def _parse_timeseries(path) -> pd.DataFrame:
 
 
 def ingest() -> int:
-    frames, series = [], []
+    frames, series, daily = [], [], []
     for m in lake.manifest():
         if m["source"] != "psp":
             continue
@@ -134,6 +160,12 @@ def ingest() -> int:
             series.append(ts)
         except Exception as e:  # older layouts: keep the state table even if the series fails
             log.warning("timeseries %s: %s", m["path"], e)
+        try:
+            daily.append({"date": pd.Timestamp(m["report_date"]), **_parse_allindia(config.BRONZE / m["path"]),
+                          "modified_on": pd.to_datetime(m["record"].get("ModifiedOn"), format="%d-%m-%Y %H:%M", errors="coerce"),
+                          "file_id": m["record"]["Id"]})
+        except Exception as e:
+            log.warning("all-India daily %s: %s", m["path"], e)
         df = _parse(config.BRONZE / m["path"])
         df["report_date"] = pd.Timestamp(m["report_date"])
         df["modified_on"] = pd.to_datetime(m["record"].get("ModifiedOn"), format="%d-%m-%Y %H:%M", errors="coerce")
@@ -150,6 +182,14 @@ def ingest() -> int:
            SELECT * FROM silver.psp_state_daily_hist
            QUALIFY row_number() OVER (PARTITION BY report_date, state ORDER BY modified_on DESC, file_id DESC) = 1"""
     )
+    if daily:
+        alld = pd.DataFrame(daily)
+        con.execute("CREATE OR REPLACE TABLE silver.psp_allindia_daily_hist AS SELECT * FROM alld")
+        con.execute(
+            """CREATE OR REPLACE VIEW silver.psp_allindia_daily AS
+               SELECT * EXCLUDE (modified_on, file_id) FROM silver.psp_allindia_daily_hist
+               QUALIFY row_number() OVER (PARTITION BY date ORDER BY modified_on DESC, file_id DESC) = 1"""
+        )
     if series:
         allts = pd.concat(series, ignore_index=True)
         con.execute("CREATE OR REPLACE TABLE silver.psp_allindia_15min_hist AS SELECT * FROM allts")

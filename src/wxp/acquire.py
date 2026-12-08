@@ -163,12 +163,10 @@ def acquire_mcp() -> dict:
         e = min(d + timedelta(days=30), config.MCP_TRAIN_END)
         failed += fetch_era5(nodes, d, e, "mcp")
         d = e + timedelta(days=1)
-    # The 00 UTC run of day D (05:30 IST) is known before the 10:00-12:00 IST DAM
-    # bidding window for D+1, so it is a legitimate feature for D+1 prices.
-    d = config.MCP_TRAIN_START - timedelta(days=1)
-    while d <= config.MCP_TRAIN_END:
-        failed += fetch_run(nodes, datetime(d.year, d.month, d.day, 0), "mcp", forecast_days=3)
-        d += timedelta(days=1)
+    # Runs are published ~8 h after their nominal time, so for prices of day T (decided by
+    # 10:00 IST on T-1) the newest usable run is 18z of T-2 (mcp.run_for_day). The 00z runs
+    # are kept as a fallback and for the older-run comparison.
+    failed += fetch_mcp_runs(nodes, config.MCP_TRAIN_START - timedelta(days=2), config.MCP_TRAIN_END, hours=(18, 0))
     iex = []
     d = config.MCP_TRAIN_START
     while d <= config.MCP_TRAIN_END + timedelta(days=1):
@@ -176,6 +174,17 @@ def acquire_mcp() -> dict:
         iex.append(fetch_iex(d, e))
         d = e + timedelta(days=1)
     return {"failed": failed, "iex": iex}
+
+
+def fetch_mcp_runs(nodes, start: date, end: date, hours=(18, 0)) -> list[str]:
+    """Forecast runs at the price nodes; 18z first because it is the run the model uses."""
+    failed = []
+    for h in hours:
+        d = start
+        while d <= end:
+            failed += fetch_run(nodes, datetime(d.year, d.month, d.day, h), "mcp", forecast_days=3)
+            d += timedelta(days=1)
+    return failed
 
 
 def fine_points() -> list[tuple[float, float]]:

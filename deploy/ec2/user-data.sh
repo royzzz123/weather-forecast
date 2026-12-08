@@ -20,26 +20,15 @@ aws s3 sync s3://$BUCKET/data /opt/wxp/data --only-show-errors
 
 # secrets: never baked into the image
 ZAI=$(aws secretsmanager get-secret-value --region $REGION --secret-id wxp/zai_api_key --query SecretString --output text)
-DASH=$(aws secretsmanager get-secret-value --region $REGION --secret-id wxp/dashboard --query SecretString --output text)
-DUSER=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["user"])' "$DASH")
-DPASS=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["password"])' "$DASH")
 umask 077
 printf 'ZAI_API_KEY=%s\nWXP_DATA=/data\n' "$ZAI" > /opt/wxp/app.env
 
 aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $REGISTRY
 docker pull $IMAGE
-HASH=$(docker run --rm caddy:2 caddy hash-password --plaintext "$DPASS")
+docker pull caddy:2
 
-# HTTPS (Let's Encrypt via an sslip.io name for the Elastic IP) + basic auth in front of the app
-cat > /opt/wxp/Caddyfile <<CADDY
-$SITE {
-	basic_auth {
-		$DUSER $HASH
-	}
-	encode gzip
-	reverse_proxy wxp:8000
-}
-CADDY
+# placeholder proxy config so compose can start; host-config.sh writes the real one
+printf '%s {\n\trespond "starting" 503\n}\n' "$SITE" > /opt/wxp/Caddyfile
 cat > /opt/wxp/compose.yaml <<COMPOSE
 services:
   wxp:
@@ -59,15 +48,7 @@ volumes:
 COMPOSE
 docker compose -f /opt/wxp/compose.yaml up -d
 
-# scheduled ingestion (UTC), same cadence as deploy/crontab.txt; nightly backup to S3
-cat > /etc/cron.d/wxp <<CRON
-SHELL=/bin/bash
-0 8,10,13 * * * root docker exec wxp wxp job forecast_00z >> /var/log/wxp-jobs.log 2>&1
-45 8,10 * * *   root docker exec wxp wxp job iex_dam      >> /var/log/wxp-jobs.log 2>&1
-30 6,9 * * *    root docker exec wxp wxp job psp_daily    >> /var/log/wxp-jobs.log 2>&1
-0 3 * * *       root docker exec wxp wxp job era5_daily   >> /var/log/wxp-jobs.log 2>&1
-0 4 2 * *       root docker exec wxp wxp job era5_finalize >> /var/log/wxp-jobs.log 2>&1
-30 23 * * *     root aws s3 sync /opt/wxp/data s3://$BUCKET/data --exclude 'demo/*' --exclude '.locks/*' --only-show-errors >> /var/log/wxp-backup.log 2>&1
-CRON
-chmod 644 /etc/cron.d/wxp
+# logins, job wrapper with alerts, cron schedule (deploy/ec2/host-config.sh, kept in S3)
+aws s3 cp s3://$BUCKET/deploy/host-config.sh /opt/wxp/host-config.sh
+bash /opt/wxp/host-config.sh $REGION $BUCKET $SITE
 echo "wxp deployed at https://$SITE"

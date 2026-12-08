@@ -64,6 +64,10 @@ def main(argv=None) -> None:
     elif args.cmd == "job":
         from . import schedule
         out = schedule.run_job(args.name)
+        print(json.dumps(out, indent=2, default=str))
+        if out["status"] != "ok":  # non-zero exit lets the host wrapper raise an alert
+            raise SystemExit(1)
+        return
     elif args.cmd == "backfill":
         from . import schedule
         out = schedule.backfill(args.source, args.start, args.end, args.points)

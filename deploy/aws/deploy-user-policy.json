@@ -1,0 +1,17 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "EcrLogin", "Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
+    {"Sid": "EcrPushWxp", "Effect": "Allow",
+     "Action": ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:InitiateLayerUpload",
+                "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:DescribeImages"],
+     "Resource": "arn:aws:ecr:ap-south-1:970061059570:repository/wxp"},
+    {"Sid": "RunOnHost", "Effect": "Allow", "Action": "ssm:SendCommand",
+     "Resource": ["arn:aws:ec2:ap-south-1:970061059570:instance/i-091ec3c6816ec27f6", "arn:aws:ssm:ap-south-1::document/AWS-RunShellScript"]},
+    {"Sid": "ReadCommandResults", "Effect": "Allow", "Action": ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations", "ec2:DescribeInstances"], "Resource": "*"},
+    {"Sid": "Lake", "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::wxp-lake-970061059570"},
+    {"Sid": "LakeObjects", "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": "arn:aws:s3:::wxp-lake-970061059570/*"},
+    {"Sid": "Secrets", "Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "arn:aws:secretsmanager:ap-south-1:970061059570:secret:wxp/*"},
+    {"Sid": "CostRead", "Effect": "Allow", "Action": ["ce:GetCostAndUsage", "budgets:ViewBudget"], "Resource": "*"}
+  ]
+}

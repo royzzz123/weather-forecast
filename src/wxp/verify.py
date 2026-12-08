@@ -218,10 +218,26 @@ def apply_mos_to_regions(model) -> int:
     return len(out)
 
 
+MOS_MODEL = config.DATA / "derived" / "mos_t2m.joblib"
+
+
+def apply_saved_mos() -> int | None:
+    """Apply the last trained station correction to the current region forecasts (each gold build)."""
+    if not MOS_MODEL.exists():
+        return None
+    import joblib
+
+    return apply_mos_to_regions(joblib.load(MOS_MODEL))
+
+
 def run() -> dict:
+    import joblib
+
     df = pairs()
     cmp_ = compare(df)
     ev, model = mos(df)
+    MOS_MODEL.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, MOS_MODEL)
     n = apply_mos_to_regions(model)
     con = lake.connect()
     con.execute("CREATE SCHEMA IF NOT EXISTS gold")

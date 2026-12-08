@@ -7,6 +7,16 @@ WXP=/Users/rahulroy/deb/arborum/weather-product/.venv/bin/wxp
 
 # ECMWF IFS 00z run: on Open-Meteo ~07-08 UTC; two retries cover late publication
 0 8,10,13 * * *   cd $WXP_HOME && $WXP job forecast_00z  >> logs/cron.log 2>&1
+# 18z run at the price nodes: the newest run before the 10:00 IST price decision
+15 2,3 * * *      cd $WXP_HOME && $WXP job forecast_18z  >> logs/cron.log 2>&1
+# ECMWF 9 km run on the 0.1 deg grid (Goa, Kerala, Mumbai)
+30 8,11 * * *     cd $WXP_HOME && $WXP job forecast_fine >> logs/cron.log 2>&1
+# airport METAR + runs at the stations (verification and station correction)
+0 1 * * *         cd $WXP_HOME && $WXP job stations_daily >> logs/cron.log 2>&1
+# weekly retrain + re-score (station correction, MCP backtest)
+0 5 * * 0         cd $WXP_HOME && $WXP job weekly_refresh >> logs/cron.log 2>&1
+# freshness checks (non-zero exit when a source is late)
+40 */6 * * *      cd $WXP_HOME && $WXP job health        >> logs/cron.log 2>&1
 # optional 12z run for more verification samples
 0 20,22 * * *     cd $WXP_HOME && $WXP job forecast_12z  >> logs/cron.log 2>&1
 # IEX DAM for D+1 clears ~13:00 IST (07:30 UTC); re-pulls last 3 days for revisions

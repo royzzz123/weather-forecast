@@ -13,6 +13,19 @@ Cadence (UTC) is set by when each source actually publishes:
                                      Open-Meteo; two retries cover late runs
   forecast_12z   0 20,22 * * *       optional second daily run (more lead-time
                                      samples for verification)
+  forecast_18z   15 2,3 * * *        18z run at the price nodes: the newest run
+                                     published before the 10:00 IST (04:30 UTC)
+                                     price decision, so the one the MCP model uses
+  forecast_fine  30 8,11 * * *       ECMWF 9 km 00z run on the 0.1 deg grid (Goa,
+                                     Kerala, Mumbai); separate so quota trouble
+                                     never blocks the core run
+  stations_daily 0 1 * * *           airport METAR (IEM) for the last 3 days plus
+                                     the 00z runs at the stations: keeps station
+                                     verification and the correction current
+  weekly_refresh 0 5 * * 0           retrain + re-score: station verification and
+                                     correction (MOS), MCP backtest
+  health         0 */6 * * *         freshness checks; fails (and alerts) if any
+                                     source is late beyond its normal lag
   iex_dam        45 8,10 * * *       DAM for D+1 clears ~13:00 IST (07:30 UTC);
                                      re-pulls last 3 days to catch revisions
   era5_daily     0 3 * * *           ERA5T runs ~5-6 days behind; pull any day in
@@ -34,7 +47,7 @@ import traceback
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 
-from . import acquire, config, lake, mcp, psp, transform
+from . import acquire, config, lake, mcp, obs, psp, transform, verify
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +92,80 @@ def job_forecast(hour: int = 0, day: date | None = None) -> dict:
     return {"run": run, "failed": failed}
 
 
+def job_forecast_18z(day: date | None = None) -> dict:
+    day = day or _today()
+    run = datetime(day.year, day.month, day.day) - timedelta(hours=6)  # 18z of the previous day
+    return {"run": run, "failed": acquire.fetch_run(acquire.mcp_nodes(), run, "mcp", forecast_days=3)}
+
+
+def job_forecast_fine(day: date | None = None) -> dict:
+    day = day or _today()
+    run = datetime(day.year, day.month, day.day)
+    return {"run": run, "failed": acquire.fetch_run(acquire.fine_points(), run, "fine", model="ecmwf_ifs")}
+
+
+def job_stations_daily() -> dict:
+    t = _today()
+    met = obs.fetch(t - timedelta(days=3), t - timedelta(days=1))
+    run = datetime(t.year, t.month, t.day)
+    sp = acquire.station_points()
+    failed = acquire.fetch_run(sp, run, "stations") + acquire.fetch_run(sp, run, "stations", model="ecmwf_ifs")
+    out = {"metar": met, "failed": failed + met["failed"]}
+    out["obs"] = obs.ingest()
+    return out
+
+
+def job_weekly_refresh() -> dict:
+    """Retrain on everything collected so far and re-score. Gold is rebuilt first so the
+    models see the latest silver."""
+    build_gold()
+    return {"verify": {k: v for k, v in verify.run().items() if k in ("pairs", "stations", "region_mos_rows")},
+            "mcp": mcp.run().round(2).to_dict("records")}
+
+
+# Normal lag of each source behind "now" (hours) and how much slack before it counts as late.
+FRESHNESS = {
+    "forecast 00z (grid)": ("SELECT max(run_time) FROM silver.forecast_hourly WHERE model = 'ecmwf_ifs025' AND grid_id IN (SELECT grid_id FROM silver.grid_cell WHERE grid = 'g025')", 36),
+    "forecast 18z (price nodes)": ("SELECT max(run_time) FROM silver.forecast_hourly WHERE model = 'ecmwf_ifs025' AND hour(run_time) = 18", 36),
+    "ERA5 (preliminary)": ("SELECT max(valid_time) FROM silver.reanalysis_current", 24 * 9),
+    "IEX prices": ("SELECT max(delivery_start_ist) - INTERVAL 330 MINUTE FROM silver.iex_dam_15min", 24),
+    "Grid-India PSP": ("SELECT max(date) + INTERVAL 1 DAY FROM silver.psp_allindia_15min", 24 * 3),
+    "airport METAR": ("SELECT max(valid_time) FROM silver.obs_hourly", 24 * 4),
+}
+
+
+def job_health() -> dict:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    con = lake.connect(read_only=True)
+    checks, late = {}, []
+    for name, (sql, max_age_h) in FRESHNESS.items():
+        try:
+            latest = con.execute(sql).fetchone()[0]
+        except Exception as e:
+            latest = None
+            checks[name] = {"error": str(e)[:200]}
+        age = (now - latest).total_seconds() / 3600 if latest else None
+        checks.setdefault(name, {"latest": str(latest), "age_h": round(age, 1) if age is not None else None, "max_h": max_age_h})
+        if age is None or age > max_age_h:
+            late.append(name)
+    try:
+        recent = con.execute("""SELECT job, status, finished FROM ops.job_run
+                                WHERE finished > now() - INTERVAL 1 DAY AND status <> 'ok' ORDER BY finished DESC""").fetchall()
+    except Exception:
+        recent = []
+    con.close()
+    out = {"checks": checks, "late": late, "failed_jobs_24h": [list(map(str, r)) for r in recent]}
+    if late:
+        raise StaleData(f"late: {', '.join(late)}", out)
+    return out
+
+
+class StaleData(RuntimeError):
+    def __init__(self, msg, detail):
+        super().__init__(msg)
+        self.detail = detail
+
+
 def job_era5_daily(lookback: int = 12) -> dict:
     t = _today()
     days = _incomplete_era5_days([t - timedelta(days=i) for i in range(5, lookback + 1)])
@@ -113,6 +200,10 @@ def build_gold() -> dict:
     except ValueError:
         pass
     try:
+        out["mos_rows"] = verify.apply_saved_mos()
+    except Exception as e:  # correction is an extra column set; never block gold on it
+        out["mos_error"] = str(e)
+    try:
         out["psp_rows"] = psp.ingest()
     except Exception as e:  # PSP is auxiliary; never block weather gold on it
         out["psp_error"] = str(e)
@@ -126,19 +217,28 @@ JOBS = {
     "era5_daily": job_era5_daily,
     "era5_finalize": job_era5_finalize,
     "psp_daily": job_psp,
+    "forecast_18z": job_forecast_18z,
+    "forecast_fine": job_forecast_fine,
+    "stations_daily": job_stations_daily,
+    "weekly_refresh": job_weekly_refresh,
     "build_gold": lambda: {},
 }
+JOBS["health"] = job_health
+NO_GOLD = {"health", "weekly_refresh"}  # health only reads; weekly_refresh rebuilds gold itself
 
 
 def run_job(name: str) -> dict:
     started = datetime.now(timezone.utc)
     status, detail = "ok", {}
     try:
-        with _lock("pipeline"):
+        with _lock("health" if name == "health" else "pipeline"):
             detail = JOBS[name]()
-            detail["gold"] = build_gold()
+            if name not in NO_GOLD:
+                detail["gold"] = build_gold()
             if detail.get("failed"):
                 status = "partial"
+    except StaleData as e:
+        status, detail = "error", {"error": str(e), **e.detail}
     except Exception as e:
         status, detail = "error", {"error": str(e), "trace": traceback.format_exc(limit=3)}
     con = lake.connect()

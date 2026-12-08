@@ -1,0 +1,29 @@
+.sidebar {
+  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 18px;
+  padding: 14px 12px; background: var(--dh-bg); box-shadow: 1px 0 0 var(--dh-edge); overflow: hidden;
+}
+.sidebar[data-collapsed] { padding: 14px 8px; align-items: center; }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
+.sidebar-brand { display: flex; flex-direction: column; padding-left: 8px; white-space: nowrap; }
+.sidebar-brand b { font-size: 17px; letter-spacing: -0.02em; }
+.sidebar-brand span { color: var(--dh-muted); font-size: 12px; }
+.sidebar-toggle, .sidebar-rail a {
+  display: inline-grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--dh-muted); cursor: pointer; text-decoration: none;
+}
+.sidebar-toggle:hover, .sidebar-rail a:hover { background: var(--dh-well); color: var(--dh-fg); }
+.sidebar-toggle:focus-visible, .sidebar-rail a:focus-visible { outline: 2px solid var(--dh-faint); outline-offset: 2px; }
+.sidebar-rail { display: flex; flex-direction: column; gap: 4px; }
+.sidebar-rail-group { display: flex; flex-direction: column; gap: 4px; }
+.sidebar-rail hr { width: 20px; margin: 6px auto; border: 0; border-top: 1px solid var(--dh-edge); }
+.sidebar-rail a[aria-current] { background: var(--dh-raised); color: var(--dh-fg); box-shadow: 0 0 0 1px var(--dh-edge), 0 1px 2px rgb(0 0 0 / 0.08); }
+.sidebar-foot { margin-top: auto; color: var(--dh-faint); font-size: 11px; padding: 0 8px; }
+/* Fit the ds SideNav to the panel (its demo width is 240px); layout only, no visual restyle. */
+.sidebar .dh-sidenav { width: 100%; }
+/* In the narrow rail, tooltips open to the right of the icon instead of above it (placement only). */
+.sidebar { overflow: visible; z-index: 25; }
+.sidebar-rail .dh-tip-bubble {
+  bottom: auto; top: 50%; left: calc(100% + 10px); translate: 0 -50%; transform: none !important; z-index: 40;
+}
+/* A mouse click leaves focus on the link; only hover or keyboard focus should show the label. */
+.sidebar-rail .dh-tip:not(:hover):focus-within:not(:has(:focus-visible)) .dh-tip-bubble { opacity: 0; }

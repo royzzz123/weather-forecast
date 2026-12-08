@@ -1,0 +1,139 @@
+// IEX day-ahead MCP: backtest comparison and the last week of predictions.
+import { BarChart } from "../charts/BarChart.jsx";
+import { LineChart } from "../charts/LineChart.jsx";
+import { DataTable, fmt, fmtInt } from "../charts/parts.jsx";
+import { Async, Panel } from "../components/ui.jsx";
+import { EmptyState, Notice } from "../ds/index.js";
+import { api, useApi } from "../api/client.js";
+
+const NAMES = {
+  naive_d1: "Yesterday, same block",
+  naive_d7: "Last week, same block",
+  gbm_calendar: "Prices + calendar",
+  gbm_weather: "+ raw weather",
+  gbm_causal: "Causal, predicted demand",
+  gbm_causal_oracle: "Causal, actual (bound)",
+};
+const STAGE1 = { demand_mw: "All-India demand", solar_mw: "Solar generation", wind_mw: "Wind generation", net_demand_mw: "Net demand" };
+// Arborum's published benchmark (different test period: 1 Jul 2025 - 31 Oct 2026, 488 days)
+const ARBORUM = { model: 39.0, prevDay: 64.5, chronos: 58.8 };
+// IEX times are IST wall-clock; render them without any timezone shift.
+const ist = (iso) => {
+  const [d, t] = iso.slice(0, 16).split("T");
+  const [, m, day] = d.split("-").map(Number);
+  return `${day} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].at(m - 1)} ${t}`;
+};
+const ms = (iso) => new Date(iso.slice(0, 19) + "Z").getTime();
+
+function bestDeployable(rows) {
+  const ok = rows.filter((r) => !r.model.includes("oracle") && !r.model.startsWith("naive"));
+  return ok.length ? ok[0].model : "gbm_calendar";
+}
+
+export function PricesView() {
+  const metrics = useApi(() => api.mcpMetrics(), []);
+  const preds = useApi(() => api.mcpPredictions(7), []);
+  const daily = useApi(() => api.pricesDaily(), []);
+  const s1 = useApi(() => api.mcpStage1(), []);
+
+  return (
+    <div className="stack">
+      <Async state={metrics}>
+        {(m) =>
+          m.rows.length === 0 ? (
+            <EmptyState title="No backtest yet" text="Run `wxp mcp` to train and backtest the price models, then reload." />
+          ) : (
+            <div className="grid-2">
+              <Panel
+                title="Which forecast is closest? (MAE, paise/kWh)"
+                subtitle="Forecast made at 10:00 IST the day before, all 96 blocks; last 42 delivery days, refit weekly; every model scored on the same blocks. Lower is better."
+                table={
+                  <DataTable
+                    columns={[
+                      { key: "model", label: "Model", render: (r) => NAMES[r.model] || r.model },
+                      { key: "mae_paise_kwh", label: "MAE p/kWh", num: true, render: (r) => fmt(r.mae_paise_kwh, 1) },
+                      { key: "daily_wape_pct", label: "Daily WAPE %", num: true, render: (r) => fmt(r.daily_wape_pct, 1) },
+                      { key: "hit40_pct", label: "Hit ≤40p %", num: true, render: (r) => fmt(r.hit40_pct, 1) },
+                      { key: "hit50_pct", label: "≤50p %", num: true, render: (r) => fmt(r.hit50_pct, 1) },
+                      { key: "hit60_pct", label: "≤60p %", num: true, render: (r) => fmt(r.hit60_pct, 1) },
+                      { key: "n_days", label: "Days", num: true },
+                    ]}
+                    rows={m.rows}
+                  />
+                }
+              >
+                <BarChart
+                  rows={m.rows.map((r) => ({ key: r.model, label: NAMES[r.model] || r.model, value: r.mae_paise_kwh,
+                                             emphasis: r.model === bestDeployable(m.rows) }))}
+                  valueFormat={(v) => v.toFixed(1)}
+                  unit="paise/kWh MAE"
+                />
+                <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>
+                  Reference, not comparable period: Arborum's published benchmark over 1 Jul 2025 – 31 Oct 2026 reports
+                  {" "}{ARBORUM.model} p/kWh for its model, {ARBORUM.chronos} for Chronos-2 and {ARBORUM.prevDay} for the
+                  previous day.
+                </p>
+              </Panel>
+              <Panel title="Last 7 delivery days" subtitle="Actual MCP against the best model and yesterday's price. Flat tops are the exchange's 10,000 Rs/MWh price cap.">
+                <Async state={preds}>
+                  {(p) => {
+                    const best = bestDeployable(m.rows);
+                    return (
+                    <LineChart
+                      height={300}
+                      yLabel="Rs/MWh"
+                      yFormat={(v) => fmtInt(v)}
+                      xFormat={(x) => ist(new Date(x).toISOString()) + " IST"}
+                      xTickFormat={(x) => ist(new Date(x).toISOString()).split(" ").slice(0, 2).join(" ")}
+                      series={[
+                        { key: "a", label: "Actual MCP", color: "var(--viz-1)", points: p.rows.map((r) => ({ x: ms(r.t), y: r.mcp })) },
+                        { key: "w", label: NAMES[best] || best, color: "var(--viz-2)", dashed: true, points: p.rows.map((r) => ({ x: ms(r.t), y: r[best] })) },
+                        { key: "n", label: NAMES.naive_d1, color: "var(--viz-3)", dashed: true, points: p.rows.map((r) => ({ x: ms(r.t), y: r.naive_d1 })) },
+                      ]}
+                    />
+                    );
+                  }}
+                </Async>
+              </Panel>
+            </div>
+          )
+        }
+      </Async>
+
+      <Panel title="Stage 1: weather to the power system" subtitle="Out-of-sample predictions of all-India demand, solar and wind for day T (from Grid-India SCADA series), against simply repeating the latest published day (T−3).">
+        <Async state={s1}>
+          {(d) => (
+            <DataTable
+              columns={[
+                { key: "target", label: "Predicted", render: (r) => STAGE1[r.target] || r.target },
+                { key: "mae_mw", label: "MAE MW", num: true, render: (r) => fmtInt(r.mae_mw) },
+                { key: "wape_pct", label: "WAPE %", num: true, render: (r) => fmt(r.wape_pct, 1) },
+                { key: "persistence_mae_mw", label: "Repeat T−3, MAE MW", num: true, render: (r) => fmtInt(r.persistence_mae_mw) },
+                { key: "n", label: "Blocks", num: true },
+              ]}
+              rows={d.rows}
+            />
+          )}
+        </Async>
+      </Panel>
+
+      <Panel title="Daily average MCP" subtitle="IEX day-ahead market, all-India, Rs/MWh. Source data for the models above.">
+        <Async state={daily}>
+          {(d) => (
+            <LineChart
+              yLabel="Rs/MWh"
+              yFormat={(v) => fmtInt(v)}
+              xFormat={(x) => ist(new Date(x).toISOString()).split(" ").slice(0, 2).join(" ")}
+              series={[{ key: "m", label: "Daily mean MCP", color: "var(--viz-1)", points: d.rows.map((r) => ({ x: ms(r.date), y: r.mean })) }]}
+            />
+          )}
+        </Async>
+      </Panel>
+      <Notice kind="warn" title="Leak check.">
+        Every input is something published by 10:00 IST the day before: prices up to that day, the newest weather run
+        (18 UTC two days before), and Grid-India data up to three days before. The "actual net demand" model is not
+        deployable; it shows how much better stage 1 could make prices.
+      </Notice>
+    </div>
+  );
+}

@@ -1,0 +1,25 @@
+.topbar {
+  position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: 1fr minmax(280px, 620px) 1fr;
+  align-items: center; gap: 16px; height: 60px; padding: 0 20px;
+  background: color-mix(in srgb, var(--dh-bg) 88%, transparent); backdrop-filter: blur(10px);
+  box-shadow: 0 1px 0 var(--dh-edge);
+}
+.topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.topbar-trail { display: flex; gap: 6px; font-size: 13px; color: var(--dh-muted); white-space: nowrap; overflow: hidden; }
+.topbar-trail span + span::before { content: "/"; margin-right: 6px; color: var(--dh-faint); }
+.topbar-trail [aria-current] { color: var(--dh-fg); }
+.topbar-center { min-width: 0; }
+.topbar-right { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+
+/* Ask bar: ds AffixInput. Its label stays for screen readers but is visually hidden here,
+   and the row is made a little taller to read as the page's main entry point. */
+.askbar .dh-affix > label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.askbar .dh-affix > div { height: 38px; border-radius: 10px; }
+.askbar .dh-affix b { display: inline-flex; align-items: center; }
+.askbar .dh-affix b:last-child { padding-right: 6px; }
+@media (max-width: 900px) {
+  .topbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .topbar-left { display: none; }
+}

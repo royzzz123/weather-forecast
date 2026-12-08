@@ -1,0 +1,185 @@
+{
+  "1_first_load": {
+    "ingest": {
+      "files": 70,
+      "rows": 620232,
+      "skipped": 0
+    },
+    "gold": {
+      "region_actual_hourly": 9240,
+      "region_forecast_hourly": 47520,
+      "forecast_verification": 1760
+    },
+    "snapshot": {
+      "bronze_files": 77,
+      "silver_reanalysis_rows": 100968,
+      "silver_forecast_rows": 519264,
+      "forecast_runs": 9,
+      "gold_actual_rows": 9240,
+      "gold_actual_duplicates": 0,
+      "gold_checksum": "d6ba72cdd381ace6"
+    }
+  },
+  "2_rerun": {
+    "ingest": {
+      "files": 0,
+      "rows": 0,
+      "skipped": 70
+    },
+    "gold": {
+      "region_actual_hourly": 9240,
+      "region_forecast_hourly": 47520,
+      "forecast_verification": 1760
+    },
+    "snapshot": {
+      "bronze_files": 77,
+      "silver_reanalysis_rows": 100968,
+      "silver_forecast_rows": 519264,
+      "forecast_runs": 9,
+      "gold_actual_rows": 9240,
+      "gold_actual_duplicates": 0,
+      "gold_checksum": "d6ba72cdd381ace6"
+    },
+    "identical_to_first_load": true
+  },
+  "3_failure": {
+    "ingest_with_bad_file": {
+      "files": 0,
+      "rows": 0,
+      "skipped": 70,
+      "errors": 1
+    },
+    "dq_issue": [
+      [
+        "parse_error",
+        "Expecting value: line 1 column 41 (char 40)"
+      ]
+    ],
+    "after_redelivery": {
+      "files": 1,
+      "rows": 16800,
+      "skipped": 70
+    },
+    "note": "bad file is not in ingest_log, so later runs retry it; other files were loaded"
+  },
+  "4_late_run": {
+    "ingest": {
+      "files": 7,
+      "rows": 57696,
+      "skipped": 0
+    },
+    "runs_now": 10,
+    "before": [
+      {
+        "as_of": "2026-11-25 12:00",
+        "valid": "2026-11-26 06:00",
+        "run_used": "2026-11-24 00:00:00",
+        "lead_h": 54,
+        "t2m_c": 28.71
+      },
+      {
+        "as_of": "2026-11-27 12:00",
+        "valid": "2026-11-28 06:00",
+        "run_used": "2026-11-27 00:00:00",
+        "lead_h": 30,
+        "t2m_c": 28.23
+      }
+    ],
+    "after": [
+      {
+        "as_of": "2026-11-25 12:00",
+        "valid": "2026-11-26 06:00",
+        "run_used": "2026-11-25 00:00:00",
+        "lead_h": 30,
+        "t2m_c": 28.77
+      },
+      {
+        "as_of": "2026-11-27 12:00",
+        "valid": "2026-11-28 06:00",
+        "run_used": "2026-11-27 00:00:00",
+        "lead_h": 30,
+        "t2m_c": 28.23
+      }
+    ],
+    "expectation": "as-of 11-25 12:00 switches to the 11-25 run; as-of 11-27 still uses 11-27"
+  },
+  "5_correction": {
+    "ingest": {
+      "files": 7,
+      "rows": 14424,
+      "skipped": 79
+    },
+    "before (state, status, t2m, ghi)": [
+      [
+        "Goa",
+        "preliminary",
+        27.174,
+        199.8
+      ],
+      [
+        "Kerala",
+        "preliminary",
+        26.521,
+        192.34
+      ],
+      [
+        "Maharashtra",
+        "preliminary",
+        25.159,
+        190.31
+      ]
+    ],
+    "after": [
+      [
+        "Goa",
+        "final",
+        27.774,
+        193.81
+      ],
+      [
+        "Kerala",
+        "final",
+        27.121,
+        186.57
+      ],
+      [
+        "Maharashtra",
+        "final",
+        25.759,
+        184.6
+      ]
+    ],
+    "other_days_status": [
+      [
+        "preliminary"
+      ]
+    ],
+    "history_rows_for_day": [
+      [
+        "final",
+        14424
+      ],
+      [
+        "preliminary",
+        16824
+      ]
+    ],
+    "final_snapshot": {
+      "bronze_files": 86,
+      "silver_reanalysis_rows": 132192,
+      "silver_forecast_rows": 576960,
+      "forecast_runs": 10,
+      "gold_actual_rows": 9240,
+      "gold_actual_duplicates": 0,
+      "gold_checksum": "85c66af87f3a32c0"
+    }
+  },
+  "6_rerun_after_everything": {
+    "ingest": {
+      "files": 0,
+      "rows": 0,
+      "skipped": 86
+    },
+    "identical": true
+  }
+}

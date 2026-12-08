@@ -1,0 +1,91 @@
+/* Design tokens.
+   --dh-*  : designs.here theme variables (every ds/ component reads these).
+   --viz-* : chart roles from the validated reference palette (dataviz skill);
+             categorical order is fixed: 1 = actual, 2 = forecast, 3 = third series.
+   Dark values are their own validated steps, not an automatic flip. */
+
+:root {
+  color-scheme: light;
+  --dh-bg: #f9f9f7;
+  --dh-raised: #ffffff;
+  --dh-well: #f1f0ec;
+  --dh-fg: #171717;
+  --dh-muted: #5c5c5c;
+  --dh-faint: #8a8a8a;
+  --dh-edge: rgb(23 23 23 / 0.1);
+  --dh-accent: #171717;
+  --dh-on-accent: #ffffff;
+
+  --viz-surface: #fcfcfb;
+  --viz-ink: #0b0b0b;
+  --viz-ink-2: #52514e;
+  --viz-muted: #898781;
+  --viz-grid: #e1e0d9;
+  --viz-axis: #c3c2b7;
+  --viz-1: #2a78d6;
+  --viz-2: #eb6834;
+  --viz-3: #1baf7a;
+  --viz-good: #0ca30c;
+  --viz-warning: #fab219;
+  --viz-critical: #d03b3b;
+  /* sequential blue, light -> dark (100..700) */
+  --seq-1: #cde2fb; --seq-2: #9ec5f4; --seq-3: #6da7ec; --seq-4: #3987e5;
+  --seq-5: #256abf; --seq-6: #184f95; --seq-7: #0d366b;
+
+  --radius: 14px;
+  --gap: 16px;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --dh-bg: #0d0d0d;
+    --dh-raised: #1a1a19;
+    --dh-well: #232322;
+    --dh-fg: #f4f4f5;
+    --dh-muted: #c3c2b7;
+    --dh-faint: #898781;
+    --dh-edge: rgb(255 255 255 / 0.1);
+    --dh-accent: #f4f4f5;
+    --dh-on-accent: #171717;
+    --viz-surface: #1a1a19;
+    --viz-ink: #ffffff;
+    --viz-ink-2: #c3c2b7;
+    --viz-grid: #2c2c2a;
+    --viz-axis: #383835;
+    --viz-1: #3987e5;
+    --viz-2: #d95926;
+    --viz-3: #199e70;
+    --seq-1: #184f95; --seq-2: #1c5cab; --seq-3: #256abf; --seq-4: #2a78d6;
+    --seq-5: #5598e7; --seq-6: #86b6ef; --seq-7: #cde2fb;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --dh-bg: #0d0d0d;
+  --dh-raised: #1a1a19;
+  --dh-well: #232322;
+  --dh-fg: #f4f4f5;
+  --dh-muted: #c3c2b7;
+  --dh-faint: #898781;
+  --dh-edge: rgb(255 255 255 / 0.1);
+  --dh-accent: #f4f4f5;
+  --dh-on-accent: #171717;
+  --viz-surface: #1a1a19;
+  --viz-ink: #ffffff;
+  --viz-ink-2: #c3c2b7;
+  --viz-grid: #2c2c2a;
+  --viz-axis: #383835;
+  --viz-1: #3987e5;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
+  --seq-1: #184f95; --seq-2: #1c5cab; --seq-3: #256abf; --seq-4: #2a78d6;
+  --seq-5: #5598e7; --seq-6: #86b6ef; --seq-7: #cde2fb;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: var(--dh-bg); color: var(--dh-fg); }
+body { font-size: 14px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p { margin: 0; }
+.num { font-variant-numeric: tabular-nums; }

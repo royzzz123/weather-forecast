@@ -1,0 +1,88 @@
+// Forecast skill: ECMWF IFS vs ERA5 error by lead day, per state.
+import { useState } from "react";
+import { LineChart } from "../charts/LineChart.jsx";
+import { DataTable, fmt } from "../charts/parts.jsx";
+import { Async, Field, Panel } from "../components/ui.jsx";
+import { Notice, Select } from "../ds/index.js";
+import { api, useApi } from "../api/client.js";
+import { useMeta, varGroups, varKey } from "../lib/meta.jsx";
+import { StationsPanel } from "./StationsPanel.jsx";
+
+const COLORS = ["var(--viz-1)", "var(--viz-2)", "var(--viz-3)"]; // fixed order: state identity, never rank
+
+export function SkillView() {
+  const meta = useMeta();
+  const [variable, setVariable] = useState("t2m_c");
+  const v = meta.vars[variable];
+  const ver = useApi(() => api.verification(variable), [variable]);
+
+  const series = (rows, metric) =>
+    meta.states.map((s, i) => ({
+      key: s,
+      label: s,
+      color: COLORS[i],
+      points: rows.filter((r) => r.region_name === s).map((r) => ({ x: r.lead_day, y: r[metric] })),
+    }));
+
+  return (
+    <div className="stack">
+      <StationsPanel />
+      <Notice kind="warn" title="What the panels below measure.">
+        Forecast against ERA5, not against weather stations. It shows how well the forecast matched the reanalysis, and how
+        that falls off with lead time. Each lead day has ~70–100 hours per state over this one week.
+      </Notice>
+      <Async state={ver}>
+        {(d) => (
+          <div className="grid-2">
+            <Panel
+              title={`Mean absolute error, ${v.label}`}
+              subtitle="Lower is better. Error usually grows with lead time."
+              actions={
+                <Field>
+                  <Select label="Variable" groups={varGroups(meta)} value={v.label} onChange={(l) => setVariable(varKey(meta, l))} />
+                </Field>
+              }
+              table={
+                <DataTable
+                  columns={[
+                    { key: "region_name", label: "State" },
+                    { key: "lead_day", label: "Lead day", num: true },
+                    { key: "n", label: "Hours", num: true },
+                    { key: "mae", label: `MAE ${v.unit}`, num: true, render: (r) => fmt(r.mae, 2) },
+                    { key: "bias", label: `Bias ${v.unit}`, num: true, render: (r) => fmt(r.bias, 2) },
+                    { key: "rmse", label: `RMSE ${v.unit}`, num: true, render: (r) => fmt(r.rmse, 2) },
+                  ]}
+                  rows={d.rows}
+                />
+              }
+            >
+              <LineChart
+                xType="linear"
+                xTicks={4}
+                showPoints
+                zeroBased
+                yLabel={v.unit}
+                xFormat={(x) => `Lead day ${x}`}
+                xTickFormat={(x) => (Number.isInteger(x) ? `Day ${x}` : "")}
+                yFormat={(x) => x.toFixed(2)}
+                series={series(d.rows, "mae")}
+              />
+            </Panel>
+            <Panel title={`Bias, ${v.label}`} subtitle="Forecast minus ERA5. Below zero means the forecast ran low.">
+              <LineChart
+                xType="linear"
+                xTicks={4}
+                showPoints
+                yLabel={v.unit}
+                xFormat={(x) => `Lead day ${x}`}
+                xTickFormat={(x) => (Number.isInteger(x) ? `Day ${x}` : "")}
+                yFormat={(x) => x.toFixed(2)}
+                series={series(d.rows, "bias")}
+              />
+            </Panel>
+          </div>
+        )}
+      </Async>
+    </div>
+  );
+}

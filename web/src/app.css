@@ -1,0 +1,11 @@
+.shell { --nav-w: 232px; display: grid; grid-template-columns: var(--nav-w) minmax(0, 1fr); min-height: 100vh; transition: grid-template-columns 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+.shell[data-collapsed] { --nav-w: 60px; }
+@media (prefers-reduced-motion: reduce) { .shell { transition: none; } }
+.main-col { min-width: 0; display: flex; flex-direction: column; }
+.main { padding: 20px 26px 40px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.page-head h1 { font-size: 22px; letter-spacing: -0.02em; }
+.page-head { margin-bottom: 4px; }
+@media (max-width: 760px) {
+  .shell, .shell[data-collapsed] { --nav-w: 60px; }
+  .main { padding: 16px; }
+}

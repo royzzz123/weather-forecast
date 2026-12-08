@@ -1,0 +1,25 @@
+[project]
+name = "wxp"
+version = "0.1.0"
+description = "Weather data product for Indian districts and states + IEX MCP forecasting"
+requires-python = ">=3.11"
+dependencies = [
+  "requests", "pandas", "pyarrow", "duckdb", "numpy", "geopandas", "shapely", "pyproj",
+  "scikit-learn", "xlrd", "openpyxl", "anthropic", "tabulate", "fastapi", "uvicorn",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+wxp = "wxp.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

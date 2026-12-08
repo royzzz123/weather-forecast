@@ -1,0 +1,21 @@
+# secrets
+.env
+# environments and build output
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+web/node_modules/
+web/dist/
+logs/
+# rebuildable or re-downloadable data
+data/warehouse.duckdb
+data/warehouse.duckdb.wal
+data/demo/
+data/.locks/
+data/bronze/dem/
+# designs.here components: licensed for use, not redistribution (see web/src/ds/README.md)
+web/src/ds/*/
+!web/src/ds/README.md
+!web/src/ds/index.js
+.DS_Store

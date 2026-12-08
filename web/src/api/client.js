@@ -1,0 +1,51 @@
+// Thin client for the wxp API. Every call returns parsed JSON or throws.
+import { useEffect, useState } from "react";
+
+async function get(path) {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+export const api = {
+  meta: () => get("/api/meta"),
+  geo: () => get("/api/geo"),
+  map: (variable, day) => get(`/api/map?var=${variable}${day ? `&day=${day}` : ""}`),
+  kpis: () => get("/api/kpis"),
+  series: (regionId, variable, asOf, model = "ecmwf_ifs025") =>
+    get(`/api/series?region_id=${encodeURIComponent(regionId)}&var=${variable}&model=${model}${asOf ? `&as_of=${encodeURIComponent(asOf)}` : ""}`),
+  verification: (variable) => get(`/api/verification?var=${variable}`),
+  mcpMetrics: () => get("/api/mcp/metrics"),
+  mcpStage1: () => get("/api/mcp/stage1"),
+  mcpPredictions: (days = 7) => get(`/api/mcp/predictions?days=${days}`),
+  pricesDaily: () => get("/api/prices/daily"),
+  quality: () => get("/api/quality"),
+  stations: () => get("/api/stations"),
+  ask: async (question) => {
+    const res = await fetch("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.detail || res.statusText);
+    return body;
+  },
+};
+
+/** useApi(() => api.map(v, d), [v, d]) -> { data, error, loading } */
+export function useApi(load, deps) {
+  const [state, setState] = useState({ data: null, error: null, loading: true });
+  useEffect(() => {
+    let live = true;
+    setState((s) => ({ ...s, loading: true, error: null }));
+    load()
+      .then((data) => live && setState({ data, error: null, loading: false }))
+      .catch((error) => live && setState({ data: null, error, loading: false }));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return state;
+}

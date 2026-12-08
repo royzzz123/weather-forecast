@@ -14,6 +14,19 @@ const NAMES = {
   gbm_causal: "Causal, predicted demand",
   gbm_causal_oracle: "Causal, actual (bound)",
 };
+const NAMES_V2 = {
+  ...{ naive_d1: "Yesterday, same block", naive_d7: "Last week, same block" },
+  gbm_calendar: "Prices + calendar",
+  gbm_weather: "+ forecast weather",
+  gbm_causal: "+ daily system (states)",
+  gbm_causal_recency: "+ recency weighting",
+  gbm_causal_capaware: "+ price-cap classifier",
+  gbm_causal_block: "+ 15-min system forecast",
+  gbm_causal_block_capaware: "15-min system + cap classifier",
+  gbm_causal_oracle: "Actual daily system (bound)",
+  gbm_causal_block_oracle: "Actual 15-min net demand (bound)",
+  ens_mean: "Average of three models",
+};
 const STAGE1 = { demand_mw: "All-India demand", solar_mw: "Solar generation", wind_mw: "Wind generation", net_demand_mw: "Net demand" };
 // Arborum's published benchmark (different test period: 1 Jul 2025 - 31 Oct 2026, 488 days)
 const ARBORUM = { model: 39.0, prevDay: 64.5, chronos: 58.8 };
@@ -30,6 +43,97 @@ function bestDeployable(rows) {
   return ok.length ? ok[0].model : "gbm_calendar";
 }
 
+function V2Panel() {
+  const v2 = useApi(() => api.mcpV2(), []);
+  return (
+    <Async state={v2}>
+      {(d) => {
+        if (!d.rows.length) return null;
+        const full = d.rows.filter((r) => r.history.startsWith("full"));
+        const short = d.rows.filter((r) => !r.history.startsWith("full"));
+        const ref = full.find((r) => r.model === "gbm_calendar");
+        const best = full.filter((r) => !r.model.includes("oracle") && !r.model.startsWith("naive"))[0];
+        return (
+          <Panel
+            title="v2: trained on three years (Oct 2023 on)"
+            subtitle="Same 42 test days, same 10:00 IST cut-off. Bars show the mean error; the table adds a 95% interval (day-block bootstrap) and whether each model differs from the calendar model beyond noise (Diebold-Mariano on daily errors, Holm-adjusted for the number of models compared)."
+            table={
+              <DataTable
+                columns={[
+                  { key: "model", label: "Model", render: (r) => NAMES_V2[r.model] || r.model },
+                  { key: "history", label: "Trained on" },
+                  { key: "mae_paise_kwh", label: "MAE p/kWh", num: true, render: (r) => fmt(r.mae_paise_kwh, 1) },
+                  { key: "ci", label: "95% interval", render: (r) => `${fmt(r.mae_ci_lo, 1)} – ${fmt(r.mae_ci_hi, 1)}` },
+                  { key: "daily_wape_pct", label: "Daily WAPE %", num: true, render: (r) => fmt(r.daily_wape_pct, 1) },
+                  { key: "hit50_pct", label: "≤50p %", num: true, render: (r) => fmt(r.hit50_pct, 1) },
+                  { key: "dm_p_holm", label: "p vs calendar (Holm)", num: true, render: (r) => (r.dm_p_holm == null ? "" : r.dm_p_holm < 0.001 ? "<0.001" : fmt(r.dm_p_holm, 3)) },
+                ]}
+                rows={d.rows.map((r, i) => ({ ...r, id: `${r.history}-${r.model}-${i}` }))}
+              />
+            }
+          >
+            <BarChart
+              rows={full.map((r) => ({ key: r.model, label: NAMES_V2[r.model] || r.model, value: r.mae_paise_kwh, emphasis: best && r.model === best.model }))}
+              valueFormat={(v) => v.toFixed(1)}
+              unit="paise/kWh MAE"
+            />
+            {ref && short.length > 0 && (
+              <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>
+                The same calendar model trained on only the last 5 months scores{" "}
+                {fmt(short.find((r) => r.model === "gbm_calendar")?.mae_paise_kwh, 1)} p/kWh, against {fmt(ref.mae_paise_kwh, 1)} with
+                three years: most of the gain comes from more history, not from a cleverer model.
+              </p>
+            )}
+          </Panel>
+        );
+      }}
+    </Async>
+  );
+}
+
+const BLOCK_T = { demand_mw: "Demand", solar_mw: "Solar", wind_mw: "Wind", net_demand_mw: "Net demand (demand − solar − wind)" };
+
+function V2Stage1() {
+  const v2 = useApi(() => api.mcpV2(), []);
+  return (
+    <Async state={v2}>
+      {(d) =>
+        d.stage1_block?.length ? (
+          <div className="grid-2">
+            <Panel
+              title="v2 stage 1: the power system for each 15-minute block"
+              subtitle="Out-of-sample forecasts of all-India demand, solar and wind for day T from two years of Grid-India SCADA data and forecast weather, against repeating the latest published day (T−3). Same 42 days."
+            >
+              <DataTable
+                columns={[
+                  { key: "target", label: "Predicted", render: (r) => BLOCK_T[r.target] || r.target },
+                  { key: "model", label: "Method", render: (r) => (r.model === "persist" ? "Repeat T−3" : "Model") },
+                  { key: "mae_mw", label: "MAE MW", num: true, render: (r) => fmtInt(r.mae_mw) },
+                  { key: "wape_pct", label: "WAPE %", num: true, render: (r) => fmt(r.wape_pct, 1) },
+                ]}
+                rows={d.stage1_block.map((r, i) => ({ ...r, id: i }))}
+              />
+            </Panel>
+            <Panel
+              title="More history, lower error"
+              subtitle="The calendar price model trained on the last N days before each test week. Same 42 test days; 95% interval in brackets."
+            >
+              <DataTable
+                columns={[
+                  { key: "history", label: "Training history" },
+                  { key: "mae_paise_kwh", label: "MAE p/kWh", num: true, render: (r) => fmt(r.mae_paise_kwh, 1) },
+                  { key: "ci", label: "95% interval", render: (r) => `${fmt(r.mae_ci_lo, 1)} – ${fmt(r.mae_ci_hi, 1)}` },
+                ]}
+                rows={(d.learning_curve || []).map((r, i) => ({ ...r, id: i }))}
+              />
+            </Panel>
+          </div>
+        ) : null
+      }
+    </Async>
+  );
+}
+
 export function PricesView() {
   const metrics = useApi(() => api.mcpMetrics(), []);
   const preds = useApi(() => api.mcpPredictions(7), []);
@@ -38,6 +142,8 @@ export function PricesView() {
 
   return (
     <div className="stack">
+      <V2Panel />
+      <V2Stage1 />
       <Async state={metrics}>
         {(m) =>
           m.rows.length === 0 ? (
@@ -45,7 +151,7 @@ export function PricesView() {
           ) : (
             <div className="grid-2">
               <Panel
-                title="Which forecast is closest? (MAE, paise/kWh)"
+                title="v1: trained on five months (MAE, paise/kWh)"
                 subtitle="Forecast made at 10:00 IST the day before, all 96 blocks; last 42 delivery days, refit weekly; every model scored on the same blocks. Lower is better."
                 table={
                   <DataTable

@@ -247,7 +247,65 @@ def stage1_oof(df: pd.DataFrame, first_test: pd.Timestamp, use_weather: bool = T
             r = make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-2, 3, 12))).fit(Xr, y)
             df.loc[idx, f"p1_{tgt}_ridge"] = r.predict(df.loc[idx, feats].fillna(tr[feats].median())) + df.loc[idx, lag]
         df[f"p1_{tgt}_blend"] = df[[f"p1_{tgt}_gbm", f"p1_{tgt}_ridge"]].mean(axis=1, skipna=False)
+    try:
+        df["p1_energy_met_mu_states"] = state_sum_oof(df, first_test)
+    except Exception as e:  # state table missing: national models only
+        log.warning("state-sum stage 1 skipped: %s", e)
     return df
+
+
+STATE_ALIASES = {"UP": "Uttar Pradesh", "MP": "Madhya Pradesh", "HP": "Himachal Pradesh",
+                 "J&K(UT) & Ladakh(UT)": "Jammu & Kashmir"}
+
+
+def state_frame() -> pd.DataFrame:
+    """Daily energy per state (Grid-India) with that state's population-weighted weather."""
+    con = lake.connect(read_only=True)
+    st = con.execute("SELECT report_date AS date, state, energy_met_mu FROM silver.psp_state_daily").df()
+    con.close()
+    st["state"] = st.state.replace(STATE_ALIASES)
+    st = st[st.state.isin(set(demand_nodes().state))].dropna(subset=["energy_met_mu"])
+    st = st.groupby(["date", "state"], as_index=False).energy_met_mu.sum()
+    full = pd.MultiIndex.from_product([pd.date_range(st.date.min(), st.date.max() + pd.Timedelta(days=4)), sorted(st.state.unique())],
+                                      names=["date", "state"]).to_frame(index=False)
+    df = full.merge(st, on=["date", "state"], how="left")
+    k = 3
+    wide = df.pivot(index="date", columns="state", values="energy_met_mu")
+    for name, sh in (("lag", k), ("wk", 7), ("wk2", 14)):
+        df = df.merge(wide.shift(sh, freq="D").stack().rename(name).reset_index(), on=["date", "state"], how="left")
+    df = pd.concat([df, _calendar(df.date)], axis=1)
+    df["lag_dow"] = (df.dow - k) % 7
+    df["state_code"] = df.state.astype("category").cat.codes
+    if _has_lagged():
+        h, sh_ = hourly_weather()
+        _, sday = daily_weather(h, sh_)
+        df = df.merge(sday, on=["date", "state"], how="left")
+        lagd = sday.assign(date=sday.date + pd.Timedelta(days=k)).rename(columns={"dw_cdd_state": "dw_cdd_state_lagday"})
+        df = df.merge(lagd, on=["date", "state"], how="left")
+        df["d_dw_cdd_state"] = df.dw_cdd_state - df.dw_cdd_state_lagday
+    return df
+
+
+def state_sum_oof(s1: pd.DataFrame, first_test: pd.Timestamp) -> pd.Series:
+    """All-India energy for each day as (sum of state predictions) + (the rest of India at its
+    T-3 level). One pooled model learns each state's relative change from T-3."""
+    df = state_frame()
+    feats = ["state_code", "dow", "lag_dow", "holiday", "doy_sin", "doy_cos", "lag", "wk", "wk2"] + \
+            [c for c in ("dw_cdd_state", "d_dw_cdd_state") if c in df]
+    df["rel"] = (df.energy_met_mu - df.lag) / df.lag
+    df["wk_rel"], df["wk2_rel"] = df.wk / df.lag - 1, df.wk2 / df.lag - 1
+    feats = [f for f in feats if f not in ("wk", "wk2")] + ["wk_rel", "wk2_rel"]
+    df["pred"] = np.nan
+    for w0 in pd.date_range(first_test, df.date.max(), freq="7D"):
+        idx = (df.date >= w0) & (df.date < w0 + pd.Timedelta(days=7))
+        tr = df[(df.date < w0 - pd.Timedelta(days=3)) & df.rel.notna() & np.isfinite(df.rel)]
+        if tr.date.nunique() < 120 or not idx.any():
+            continue
+        m = _gbm_reg(min_samples_leaf=60).fit(tr[feats], tr.rel.clip(-0.5, 0.5))
+        df.loc[idx, "pred"] = df.loc[idx, "lag"] * (1 + m.predict(df.loc[idx, feats]))
+    by_day = df.groupby("date").agg(pred_states=("pred", lambda x: x.sum(min_count=len(x))), lag_states=("lag", "sum"))
+    out = s1[["date", "lag_energy_met_mu"]].merge(by_day.reset_index(), on="date", how="left")
+    return (out.pred_states + (out.lag_energy_met_mu - out.lag_states)).values
 
 
 def stage1_scores(df: pd.DataFrame, test_from: pd.Timestamp) -> pd.DataFrame:
@@ -259,6 +317,83 @@ def stage1_scores(df: pd.DataFrame, test_from: pd.Timestamp) -> pd.DataFrame:
             e = d[c] - d[tgt]
             rows.append({"target": tgt, "model": c.split("_")[-1], "mae": e.abs().mean(), "mape_pct": 100 * (e.abs() / d[tgt]).mean(),
                          "bias": e.mean(), "n_days": len(d)})
+    return pd.DataFrame(rows)
+
+
+# ------------------------------------------------------------------ stage 1b: per 15-minute block
+BLK_TARGETS = {"demand_mw": "demand", "solar_mw": "solar", "wind_mw": "wind"}
+BLK_WX = {"demand_mw": ["w_temp_pop", "w_cdd_pop", "w_thi_pop", "w_rain_pop", "d_w_temp_pop", "d_w_thi_pop"],
+          "solar_mw": ["w_ghi_solar", "w_cloud_solar", "d_w_ghi_solar", "d_w_cloud_solar"],
+          "wind_mw": ["w_ws100_wind", "w_wind_power", "d_w_wind_power"]}
+
+
+def block_frame() -> pd.DataFrame:
+    """All-India demand/solar/wind per block (Grid-India SCADA, from Nov 2024) with the same
+    information boundary: latest known day T-3, plus forecast weather at the block's hour for
+    day T and for the T-3 day (so the model sees the weather *change*)."""
+    con = lake.connect(read_only=True)
+    b = con.execute("SELECT date, block, demand_mw, solar_mw, wind_mw FROM silver.psp_allindia_15min").df()
+    con.close()
+    full = pd.MultiIndex.from_product([pd.date_range(b.date.min(), b.date.max() + pd.Timedelta(days=4)), range(1, 97)],
+                                      names=["date", "block"]).to_frame(index=False)
+    df = full.merge(b, on=["date", "block"], how="left")
+    k = 3
+    for tgt in BLK_TARGETS:
+        wide = df.pivot(index="date", columns="block", values=tgt)
+        for name, sh in (("lag", k), ("wk", 7)):
+            df = df.merge(wide.shift(sh, freq="D").stack().rename(f"{name}_{tgt}").reset_index(), on=["date", "block"], how="left")
+    df = pd.concat([df, _calendar(df.date)], axis=1)
+    df["hour"] = (df.block - 1) // 4
+    df["lag_dow"] = (df.dow - k) % 7
+    df["valid_hour_utc"] = (df.date + pd.to_timedelta((df.block - 1) * 15, unit="min") - pd.Timedelta(minutes=330)).dt.floor("h")
+    if _has_lagged():
+        h, _ = hourly_weather()
+        h = h.rename(columns={"valid_time": "valid_hour_utc"})
+        df = df.merge(h, on="valid_hour_utc", how="left")
+        hl = h.copy()
+        hl["valid_hour_utc"] = hl.valid_hour_utc + pd.Timedelta(days=k)
+        df = df.merge(hl, on="valid_hour_utc", how="left", suffixes=("", "_lagday"))
+        for c in [c for c in h.columns if c.startswith("w_")]:
+            df[f"d_{c}"] = df[c] - df[f"{c}_lagday"]
+    return df
+
+
+def block_stage1_oof(first_test: pd.Timestamp) -> pd.DataFrame:
+    """Out-of-fold per-block predictions (weekly expanding refits), as relative change from
+    the same block on T-3 for demand and as levels for solar/wind (which swing to ~0)."""
+    df = block_frame()
+    base = ["block", "hour", "dow", "lag_dow", "holiday", "doy_sin", "doy_cos"]
+    for tgt in BLK_TARGETS:
+        lag, wk = f"lag_{tgt}", f"wk_{tgt}"
+        feats = base + [lag, wk] + [f for f in BLK_WX[tgt] if f in df]
+        col = f"b1_{BLK_TARGETS[tgt]}"
+        df[col] = np.nan
+        for w0 in pd.date_range(first_test, df.date.max(), freq="7D"):
+            idx = (df.date >= w0) & (df.date < w0 + pd.Timedelta(days=7))
+            tr = df[(df.date < w0 - pd.Timedelta(days=3)) & df[tgt].notna() & df[lag].notna()]
+            if tr.date.nunique() < 60 or not idx.any():
+                continue
+            if tgt == "demand_mw":
+                m = _gbm_reg(min_samples_leaf=80).fit(tr[feats], tr[tgt] / tr[lag] - 1)
+                df.loc[idx, col] = df.loc[idx, lag] * (1 + m.predict(df.loc[idx, feats]))
+            else:
+                m = _gbm_reg(min_samples_leaf=80).fit(tr[feats], tr[tgt])
+                df.loc[idx, col] = np.clip(m.predict(df.loc[idx, feats]), 0, None)
+        df[f"b1_{BLK_TARGETS[tgt]}_persist"] = df[lag]
+    df["b1_net"] = df.b1_demand - df.b1_solar - df.b1_wind
+    df["b1_net_persist"] = df.lag_demand_mw - df.lag_solar_mw - df.lag_wind_mw
+    df["net_demand_mw"] = df.demand_mw - df.solar_mw - df.wind_mw
+    return df
+
+
+def block_stage1_scores(df: pd.DataFrame, test_from: pd.Timestamp) -> pd.DataFrame:
+    rows = []
+    for tgt, short in [*BLK_TARGETS.items(), ("net_demand_mw", "net")]:
+        d = df[(df.date >= test_from)].dropna(subset=[tgt, f"b1_{short}", f"b1_{short}_persist"])
+        for name, c in (("model", f"b1_{short}"), ("persist", f"b1_{short}_persist")):
+            e = d[c] - d[tgt]
+            rows.append({"target": tgt, "model": name, "mae_mw": e.abs().mean(), "wape_pct": 100 * e.abs().sum() / d[tgt].abs().sum(),
+                         "bias_mw": e.mean(), "n_days": d.date.nunique()})
     return pd.DataFrame(rows)
 
 
@@ -295,22 +430,49 @@ PRICE_WX = ["w_temp_pop", "w_cdd_pop", "w_thi_pop", "w_rain_pop", "w_ghi_solar",
 S1_WARMUP_DAYS = 180
 
 
-def build() -> pd.DataFrame:
+def choose_stage1(s1: pd.DataFrame, before: pd.Timestamp, days: int = 90) -> dict:
+    """Per target, the stage-1 model with the lowest MAE on the `days` before `before`
+    (validation, never the test window)."""
+    val = s1[(s1.date >= before - pd.Timedelta(days=days)) & (s1.date < before)]
+    pick = {}
+    for tgt in S1_TARGETS:
+        cols = [c for c in s1 if c.startswith(f"p1_{tgt}_")]
+        v = val.dropna(subset=cols + [tgt])
+        pick[tgt] = min(cols, key=lambda c: (v[c] - v[tgt]).abs().mean()) if len(v) else f"p1_{tgt}_persist"
+    return pick
+
+
+_CACHE: dict = {}  # stage-1 OOF does not depend on the test window: compute once per process
+
+
+def build(first_test: pd.Timestamp | None = None) -> pd.DataFrame:
     # stage-1 predictions are out-of-fold over the whole history (after a warm-up), so the
     # price model trains on the same kind of noisy stage-1 inputs it will see when deployed
-    f = stage1_frame()
-    s1 = stage1_oof(f, f.date.min() + pd.Timedelta(days=S1_WARMUP_DAYS))
+    if "s1" not in _CACHE:
+        f = stage1_frame()
+        _CACHE["s1"] = stage1_oof(f, f.date.min() + pd.Timedelta(days=S1_WARMUP_DAYS))
+    s1 = _CACHE["s1"]
+    pick = choose_stage1(s1, first_test if first_test is not None else s1.dropna(subset=["energy_met_mu"]).date.max())
+    log.info("stage-1 models chosen on validation: %s", pick)
     df = price_frame()
     if _has_lagged():
         hourly, _ = hourly_weather()
         df = df.merge(hourly.rename(columns={"valid_time": "valid_hour_utc"}), on="valid_hour_utc", how="left")
     keep = ["date"] + [c for c in s1 if c.startswith(("p1_", "lag_", "wk_"))] + list(S1_TARGETS) + ["max_demand_mw"]
+    df.attrs["stage1_pick"] = pick
     df = df.merge(s1[keep], on="date", how="left")
     # the stage-1 inputs the price model sees: the chosen stage-1 prediction and its change
     for tgt, short in S1_TARGETS.items():
-        df[f"s1_{short}"] = df[f"p1_{tgt}_blend"]
+        df[f"s1_{short}"] = df[pick[tgt]]
         df[f"s1_{short}_chg"] = df[f"s1_{short}"] - df[f"lag_{tgt}"]
         df[f"or_{short}"] = df[tgt]  # oracle: the actual of T (upper bound only)
+    # per-block stage 1 (2 years of 15-minute SCADA), also out-of-fold over the history
+    if "b1" not in _CACHE:
+        _CACHE["b1"] = block_stage1_oof(df.date.min() + pd.Timedelta(days=S1_WARMUP_DAYS))
+    b = _CACHE["b1"]
+    bcols = ["b1_demand", "b1_solar", "b1_wind", "b1_net", "b1_net_persist", "net_demand_mw"]
+    df = df.merge(b[["date", "block", *bcols]], on=["date", "block"], how="left")
+    df["b1_net_chg"] = df.b1_net - df.b1_net_persist
     df["s1_net"] = df.s1_energy - df.s1_solar - df.s1_wind
     df["s1_net_chg"] = df.s1_net - (df.lag_energy_met_mu - df.lag_solar_mu - df.lag_wind_mu)
     df["or_net"] = df.or_energy - df.or_solar - df.or_wind
@@ -319,6 +481,8 @@ def build() -> pd.DataFrame:
 
 S1_FEATS = ["s1_energy", "s1_solar", "s1_wind", "s1_net", "s1_energy_chg", "s1_net_chg", "lag_energy_met_mu", "lag_max_demand_mw"]
 OR_FEATS = ["or_energy", "or_solar", "or_wind", "or_net", "lag_energy_met_mu", "lag_max_demand_mw"]
+B1_FEATS = ["b1_demand", "b1_solar", "b1_wind", "b1_net", "b1_net_persist", "b1_net_chg"]
+B1_ORACLE = ["net_demand_mw", "b1_net_persist"]
 
 
 def variants(has_wx: bool) -> dict:
@@ -330,6 +494,9 @@ def variants(has_wx: bool) -> dict:
         "gbm_causal_recency": dict(feats=PRICE_BASE + wx + S1_FEATS, half_life_days=365),
         "gbm_causal_capaware": dict(feats=PRICE_BASE + wx + S1_FEATS, capaware=True),
         "gbm_causal_oracle": dict(feats=PRICE_BASE + wx + OR_FEATS),
+        "gbm_causal_block": dict(feats=PRICE_BASE + wx + S1_FEATS + B1_FEATS),
+        "gbm_causal_block_capaware": dict(feats=PRICE_BASE + wx + S1_FEATS + B1_FEATS, capaware=True),
+        "gbm_causal_block_oracle": dict(feats=PRICE_BASE + wx + S1_FEATS + B1_ORACLE),
     }
 
 
@@ -356,7 +523,7 @@ def backtest(test_days: int = 42, refit_every: int = 7, train_days: int | None =
     p = price_frame()
     last = pd.Timestamp(last) if last is not None else p.dropna(subset=["mcp"]).date.max()
     first_test = last - pd.Timedelta(days=test_days - 1)
-    df = build().dropna(subset=["mcp", "mcp_d14"])
+    df = build(first_test).dropna(subset=["mcp", "mcp_d14"])
     has_wx = df.w_temp_pop.notna().any() if "w_temp_pop" in df else False
     V = variants(has_wx)
     models = models or list(V)
@@ -399,30 +566,51 @@ def score(p: pd.DataFrame, models: list[str], ref: str = "gbm_calendar", n_boot:
             row["dm_vs_ref_t"] = t
             row["dm_vs_ref_p"] = 2 * (1 - stats.t.cdf(abs(t), len(dl) - 1))
         rows.append(row)
-    return pd.DataFrame(rows).sort_values("mae_paise_kwh")
+    out = pd.DataFrame(rows)
+    if "dm_vs_ref_p" in out:
+        # Holm step-down over all models compared with the reference: choosing the best of many
+        # on the same test days would otherwise overstate significance
+        pv = out.dm_vs_ref_p.dropna().sort_values()
+        m, adj, run_max = len(pv), {}, 0.0
+        for i, (k, p_) in enumerate(pv.items()):
+            run_max = max(run_max, min(1.0, (m - i) * p_))
+            adj[k] = run_max
+        out["dm_p_holm"] = pd.Series(adj)
+    return out.sort_values("mae_paise_kwh")
 
 
-def run(test_days: int = 42) -> dict:
-    """Headline experiments, written to gold for the dashboard and docs."""
+def run(test_days: int = 42, last: str | None = "2026-12-07") -> dict:
+    """Headline experiments on v1's test window (same 42 days), written to gold:
+    every model variant with CIs, the history-length learning curve, and stage-1 skill."""
     ingest_lagged()
-    models_all = ["naive_d1", "naive_d7", *variants(True), "ens_mean"]
-    full = backtest(test_days)
-    ms = [m for m in models_all if m in full and full[m].notna().any()]
+    _CACHE.clear()
+    V = list(variants(True))
+    full = backtest(test_days, last=last, models=V)
+    ms = [m for m in ["naive_d1", "naive_d7", *V, "ens_mean"] if m in full and full[m].notna().any()]
     res_full = score(full, ms).assign(history="full (Oct 2023 on)")
-    short = backtest(test_days, train_days=158, models=["gbm_calendar", "gbm_causal"])
-    res_short = score(short, ["gbm_calendar", "gbm_causal"]).assign(history="5 months")
-    s1 = stage1_oof(stage1_frame(), full.date.min())
-    s1s = stage1_scores(s1, full.date.min())
+    curve, short_rows = [], None
+    for td in (158, 365, 730):
+        p = backtest(test_days, last=last, train_days=td, models=["gbm_calendar"])
+        sc = score(p, ["gbm_calendar"]).assign(history=f"{td} days")
+        curve.append(sc)
+        if td == 158:
+            short_rows = sc.assign(history="5 months")
+    lc = pd.concat([*curve, res_full[res_full.model == "gbm_calendar"]], ignore_index=True)[
+        ["history", "mae_paise_kwh", "mae_ci_lo", "mae_ci_hi", "daily_wape_pct"]]
+    first = full.date.min()
+    s1s = stage1_scores(_CACHE["s1"], first)
+    b1s = block_stage1_scores(_CACHE["b1"], first)
     con = lake.connect()
     con.execute("CREATE SCHEMA IF NOT EXISTS gold")
-    res = pd.concat([res_full, res_short], ignore_index=True)
-    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_metrics AS SELECT * FROM res")
-    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_stage1 AS SELECT * FROM s1s")
-    keep = ["date", "block", "delivery_start_ist", "mcp", *ms]
-    pr = full[keep]
+    res = pd.concat([res_full, short_rows], ignore_index=True)
+    for name, t in (("mcp_v2_metrics", res), ("mcp_v2_stage1", s1s), ("mcp_v2_stage1_block", b1s), ("mcp_v2_learning_curve", lc)):
+        con.register("t_", t)
+        con.execute(f"CREATE OR REPLACE TABLE gold.{name} AS SELECT * FROM t_")
+        con.unregister("t_")
+    pr = full[["date", "block", "delivery_start_ist", "mcp", *ms]]
     con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_predictions AS SELECT * FROM pr")
     con.close()
-    return {"metrics": res, "stage1": s1s}
+    return {"metrics": res, "stage1": s1s, "stage1_block": b1s, "learning_curve": lc}
 
 
 if __name__ == "__main__":
@@ -430,4 +618,5 @@ if __name__ == "__main__":
     out = run()
     pd.set_option("display.width", 250)
     print(out["metrics"].round(2).to_string(index=False))
-    print(out["stage1"].round(2).to_string(index=False))
+    for k in ("stage1", "stage1_block", "learning_curve"):
+        print(out[k].round(2).to_string(index=False))

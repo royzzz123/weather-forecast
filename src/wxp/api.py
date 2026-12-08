@@ -141,25 +141,31 @@ def kpis():
     return {"rows": _records(df.merge(psp, on="state", how="left"))}
 
 
+POP_WEIGHTED = {"t2m_c", "d2m_c", "rh2m_pct"}
+
+
 @app.get("/api/series")
-def series(region_id: str, var: str = "t2m_c", as_of: str | None = None, model: str = "ecmwf_ifs025"):
-    """Hourly actual for a region plus the forecast that was available at `as_of`."""
+def series(region_id: str, var: str = "t2m_c", as_of: str | None = None, model: str = "ecmwf_ifs025",
+           weighting: str = Query("area", pattern="^(area|population)$")):
+    """Hourly actual for a region plus the forecast that was available at `as_of`. `weighting`
+    = population uses the population-weighted columns (temperature, dewpoint, humidity)."""
     _var(var)
-    actual = _q(f"""SELECT valid_time_utc AS t, {var} AS v, status FROM gold.region_actual_hourly
+    col = f"{var}_pop" if weighting == "population" and var in POP_WEIGHTED else var
+    actual = _q(f"""SELECT valid_time_utc AS t, {col} AS v, status FROM gold.region_actual_hourly
                     WHERE region_id = ? ORDER BY 1""", [region_id])
     if actual.empty:
         raise HTTPException(404, "unknown region")
     fc = pd.DataFrame(columns=["t", "v", "run_time", "lead_h"])
     if as_of:
-        fc = _q(f"""SELECT valid_time_utc AS t, {var} AS v, run_time, lead_h
+        fc = _q(f"""SELECT valid_time_utc AS t, {col} AS v, run_time, lead_h
                     FROM gold.forecast_as_of(CAST(? AS TIMESTAMP))
                     WHERE region_id = ? AND model = ? AND valid_time_utc > CAST(? AS TIMESTAMP)
                     ORDER BY 1""", [as_of, region_id, model, as_of])
-    info = _q("""SELECT r.name, r.region_type, r.state, r.confidence, round(r.area_in_cells, 2) AS area_in_cells,
+    info = _q("""SELECT r.name, r.region_type, r.state, r.confidence, round(r.area_in_cells, 2) AS area_in_cells, r.population,
                         round(sum(w.overlap_km2 * w.h_terrain_m) / sum(w.overlap_km2)) AS terrain_m
                  FROM silver.region r JOIN silver.region_cell_weight w USING (region_id)
                  WHERE r.region_id = ? AND w.grid = 'g025' GROUP BY ALL""", [region_id])
-    return {"region": _records(info)[0], "var": var, "as_of": as_of, "model": model,
+    return {"region": _records(info)[0], "var": var, "as_of": as_of, "model": model, "weighting": weighting if col != var else "area",
             "actual": _records(actual), "forecast": _records(fc)}
 
 
@@ -193,6 +199,22 @@ def mcp_metrics():
         return {"rows": _records(_q("SELECT * FROM gold.mcp_backtest_metrics ORDER BY mae_rs_mwh"))}
     except Exception:
         return {"rows": [], "note": "run `wxp mcp` to produce the backtest"}
+
+
+@app.get("/api/mcp/v2")
+def mcp_v2():
+    """3-year hierarchical model: metrics with 95 % CIs and DM tests, history ablation, stage 1."""
+    try:
+        out = {"rows": _records(_q("SELECT * FROM gold.mcp_v2_metrics ORDER BY history, mae_paise_kwh")),
+               "stage1": _records(_q("SELECT * FROM gold.mcp_v2_stage1 ORDER BY target, mae"))}
+        for k, t in (("stage1_block", "mcp_v2_stage1_block"), ("learning_curve", "mcp_v2_learning_curve")):
+            try:
+                out[k] = _records(_q(f"SELECT * FROM gold.{t}"))
+            except Exception:
+                out[k] = []
+        return out
+    except Exception:
+        return {"rows": [], "stage1": [], "note": "run `wxp mcp2`"}
 
 
 @app.get("/api/mcp/stage1")

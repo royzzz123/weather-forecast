@@ -12,11 +12,12 @@ export const api = {
   geo: () => get("/api/geo"),
   map: (variable, day) => get(`/api/map?var=${variable}${day ? `&day=${day}` : ""}`),
   kpis: () => get("/api/kpis"),
-  series: (regionId, variable, asOf, model = "ecmwf_ifs025") =>
-    get(`/api/series?region_id=${encodeURIComponent(regionId)}&var=${variable}&model=${model}${asOf ? `&as_of=${encodeURIComponent(asOf)}` : ""}`),
+  series: (regionId, variable, asOf, model = "ecmwf_ifs025", weighting = "area") =>
+    get(`/api/series?region_id=${encodeURIComponent(regionId)}&var=${variable}&model=${model}&weighting=${weighting}${asOf ? `&as_of=${encodeURIComponent(asOf)}` : ""}`),
   verification: (variable) => get(`/api/verification?var=${variable}`),
   mcpMetrics: () => get("/api/mcp/metrics"),
   mcpStage1: () => get("/api/mcp/stage1"),
+  mcpV2: () => get("/api/mcp/v2"),
   mcpPredictions: (days = 7) => get(`/api/mcp/predictions?days=${days}`),
   pricesDaily: () => get("/api/prices/daily"),
   quality: () => get("/api/quality"),

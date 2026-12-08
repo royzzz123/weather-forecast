@@ -7,6 +7,8 @@ import { Notice, SegmentedControl, Select } from "../ds/index.js";
 import { api, useApi } from "../api/client.js";
 import { dayLabel, useMeta, varGroups, varKey } from "../lib/meta.jsx";
 
+const POP_WEIGHTED = ["t2m_c", "d2m_c", "rh2m_pct"]; // variables with population-weighted columns
+const WEIGHTINGS = { "By area": "area", "By population": "population" };
 const AVAILABLE_AFTER_H = 8; // a 00 UTC run is usable ~8 h later (matches transform.RUN_AVAILABLE_AFTER_H)
 
 export function RegionView({ regionId, onRegion }) {
@@ -29,7 +31,10 @@ export function RegionView({ regionId, onRegion }) {
   const hasFine = meta.fine_regions.includes(current.region_id);
   const [res, setRes] = useState("28 km");
   const model = hasFine && res === "9 km" ? "ecmwf_ifs" : "ecmwf_ifs025";
-  const s = useApi(() => api.series(current.region_id, variable, asOf, model), [current.region_id, variable, asOf, model]);
+  const [wLabel, setWLabel] = useState("By area");
+  const canPop = POP_WEIGHTED.includes(variable);
+  const weighting = canPop ? WEIGHTINGS[wLabel] : "area";
+  const s = useApi(() => api.series(current.region_id, variable, asOf, model, weighting), [current.region_id, variable, asOf, model, weighting]);
 
   return (
     <div className="stack">
@@ -46,6 +51,7 @@ export function RegionView({ regionId, onRegion }) {
             </Field>
             <SegmentedControl label="Forecast issued (00 UTC run)" options={runLabels} value={run} onChange={setRun} />
             {hasFine && <SegmentedControl label="Forecast grid" options={["28 km", "9 km"]} value={res} onChange={setRes} />}
+            {canPop && <SegmentedControl label="Average" options={Object.keys(WEIGHTINGS)} value={wLabel} onChange={setWLabel} />}
           </>
         }
         table={
@@ -70,6 +76,8 @@ export function RegionView({ regionId, onRegion }) {
                 <EraStatus status={d.actual[0]?.status} />
                 <span className="muted">
                   terrain {fmt(d.region.terrain_m, 0)} m · covers {fmt(d.region.area_in_cells, 2)} grid cells
+                  {d.region.population != null && ` · ${fmtPeople(d.region.population)} people`}
+                  {d.weighting === "population" && " · weighted by where people live (WorldPop 2020)"}
                   {d.forecast.length > 0 && ` · ${model === "ecmwf_ifs" ? "ECMWF 9 km" : "ECMWF 28 km"} run ${dayLabel(d.forecast[0].run_time.slice(0, 10))} 00 UTC`}
                 </span>
               </div>
@@ -95,6 +103,10 @@ export function RegionView({ regionId, onRegion }) {
       </Panel>
     </div>
   );
+}
+
+function fmtPeople(n) {
+  return n >= 1e7 ? `${(n / 1e7).toFixed(2)} crore` : `${(n / 1e5).toFixed(1)} lakh`;
 }
 
 function label(r) {

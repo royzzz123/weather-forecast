@@ -168,6 +168,23 @@ def _gbm():
                                          max_leaf_nodes=15, min_samples_leaf=60, l2_regularization=1.0, random_state=0)
 
 
+def recent_bias(d: pd.DataFrame, days: int = 7) -> pd.Series:
+    """For each forecast row: the station's mean error (obs - height-corrected forecast) over the
+    `days` before the run was issued, from forecasts whose valid time had already passed (so
+    the observation existed at issue time). The classic adaptive bias correction."""
+    hist = d[["station_id", "valid_time", "err"]].groupby(["station_id", "valid_time"], as_index=False).err.mean()
+    hist = hist.sort_values("valid_time")
+    out = []
+    for sid, h in hist.groupby("station_id"):
+        r = h.set_index("valid_time").err.rolling(f"{days}D", min_periods=24).mean().rename("rb").reset_index()
+        r["valid_time"] = r.valid_time.astype("datetime64[ns]")
+        q = d.loc[d.station_id == sid, ["run_time"]].reset_index().sort_values("run_time")
+        q["run_time"] = q.run_time.astype("datetime64[ns]")
+        m = pd.merge_asof(q, r, left_on="run_time", right_on="valid_time", direction="backward", allow_exact_matches=False)
+        out.append(m.set_index("index").rb)
+    return pd.concat(out).reindex(d.index)
+
+
 def mos(df: pd.DataFrame) -> tuple[pd.DataFrame, HistGradientBoostingRegressor]:
     d = _feats(df[(df.kind == "forecast") & (df.model == "ecmwf_ifs025") & (df.lead_h > 0)].dropna(subset=["obs_t2m", "t2m_hc"]))
     d = d.assign(err=d.obs_t2m - d.t2m_hc)
@@ -189,7 +206,14 @@ def mos(df: pd.DataFrame) -> tuple[pd.DataFrame, HistGradientBoostingRegressor]:
         log.warning("no study-period forecasts at stations yet; skipping the time-split evaluation")
         return pd.DataFrame(out), model
     tp = test.t2m_hc + model.predict(test[FEATS])
-    for name, col in [("raw cell", test.t2m_raw), ("height-corrected", test.t2m_hc), ("MOS", tp)]:
+    # 3) at sites with live observations: add the station's recent error as a feature
+    d["recent_bias"] = recent_bias(d)
+    tr2, te2 = d.loc[train.index], d.loc[test.index]
+    f2 = FEATS + ["recent_bias"]
+    tp2 = te2.t2m_hc + _gbm().fit(tr2[f2], tr2.err).predict(te2[f2])
+    te_rb = te2.t2m_hc + te2.recent_bias.fillna(0)  # bias removal alone, no model
+    for name, col in [("raw cell", test.t2m_raw), ("height-corrected", test.t2m_hc), ("recent-bias removal only", te_rb),
+                      ("MOS", tp), ("MOS + recent bias (sites with live obs)", tp2)]:
         e = (col - test.obs_t2m).abs()
         out.append({"design": "train Sep 1 - Nov 20, test Nov 21 - 30 runs", "method": name, "n": len(e), "mae": e.mean(),
                     "bias": (col - test.obs_t2m).mean()})

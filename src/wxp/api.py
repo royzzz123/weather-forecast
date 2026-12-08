@@ -9,11 +9,14 @@ show limits next to every number.
 from __future__ import annotations
 
 import json
+import queue
+import threading
 from functools import lru_cache
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from shapely import wkt
@@ -245,15 +248,50 @@ class Ask(BaseModel):
     question: str
 
 
-@app.post("/api/ask")
-def ask(body: Ask):
+def _question(body: Ask) -> str:
     q = body.question.strip()
     if not q or len(q) > 2000:
         raise HTTPException(400, "question must be 1-2000 characters")
+    return q
+
+
+@app.post("/api/ask")
+def ask(body: Ask):
+    q = _question(body)
     try:
         return agent.ask(q)
     except Exception as e:
         raise HTTPException(502, f"LLM call failed: {e}")
+
+
+@app.post("/api/ask/stream")
+def ask_stream(body: Ask):
+    """Same answer as /api/ask, as NDJSON: progress events while the agent works
+    (thinking, tool_start, tool_done), then one `answer` or `error` event."""
+    q = _question(body)
+    events: queue.Queue = queue.Queue()
+
+    def work():
+        try:
+            events.put({"type": "answer", **agent.ask(q, on_event=events.put)})
+        except Exception as e:
+            events.put({"type": "error", "detail": f"LLM call failed: {e}"})
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while True:
+            try:
+                ev = events.get(timeout=15)
+            except queue.Empty:
+                yield b"\n"  # keep-alive through proxies
+                continue
+            yield (json.dumps(ev, default=str) + "\n").encode()
+            if ev["type"] in ("answer", "error"):
+                return
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
 
 _dist = config.ROOT / "web" / "dist"

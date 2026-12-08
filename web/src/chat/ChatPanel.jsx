@@ -1,10 +1,10 @@
 // The assistant's conversation, shown as a sheet that drops down from the top-centre ask bar.
 // The LLM can only read (SQL SELECT, point lookup, DQ summary); each answer shows its data
 // limits and the lookups it made.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Accordion, AiOrb, Notice, PromptBox } from "../ds/index.js";
+import { Accordion, Notice, PromptBox } from "../ds/index.js";
 import { Icon } from "../components/icons.jsx";
 import "./chat.css";
 
@@ -29,9 +29,6 @@ export function ChatSheet({ chat, onClose }) {
       <div className="chat-scrim" onClick={onClose} aria-hidden="true" />
       <section className="chat-sheet" role="dialog" aria-label="Ask the data">
         <header className="chat-head">
-          <span className="chat-orb">
-            <AiOrb state={chat.busy ? "thinking" : "idle"} label="Data assistant" />
-          </span>
           <div>
             <h2>Ask the data</h2>
             <p>Answers come only from the curated tables, each with its data limits.</p>
@@ -60,7 +57,7 @@ export function ChatSheet({ chat, onClose }) {
           {chat.messages.map((m, i) => (
             <Message key={i} m={m} />
           ))}
-          {chat.busy && <p className="chat-thinking">Looking it up…</p>}
+          {chat.busy && <Thinking rows={chat.progress} />}
           <div ref={end} />
         </div>
 
@@ -72,6 +69,47 @@ export function ChatSheet({ chat, onClose }) {
     </>
   );
 }
+
+const TOOL_LABEL = {
+  run_sql: "Querying the tables",
+  weather_at_point: "Looking up weather at a point",
+  data_quality_summary: "Checking data quality",
+};
+
+// Live view of what the agent is doing, from the server's progress stream.
+function Thinking({ rows }) {
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setT((x) => x + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const steps = rows.length ? rows : [{ kind: "think", round: 1, done: false }];
+  return (
+    <div className="chat-thinking" role="status">
+      <ol className="chat-progress">
+        {steps.map((r, i) => (
+          <li key={i} className={r.done ? (r.ok === false ? "is-bad" : "is-done") : "is-live"}>
+            <span className="chat-progress-mark" aria-hidden="true">
+              {r.done ? (r.ok === false ? "!" : "✓") : <span className="typing"><i /><i /><i /></span>}
+            </span>
+            <span className={r.done ? "" : "chat-phase"}>{label(r, i)}</span>
+            {r.done && r.summary && <span className="chat-secs">{r.summary}{r.ms != null && ` · ${fmtMs(r.ms)}`}</span>}
+            {r.kind === "tool" && r.tool === "run_sql" && <code className="chat-progress-sql">{pretty(r.args)}</code>}
+          </li>
+        ))}
+      </ol>
+      {t >= 3 && <span className="chat-secs chat-elapsed">{t}s</span>}
+    </div>
+  );
+}
+
+function label(r, i) {
+  if (r.kind === "tool") return TOOL_LABEL[r.tool] || r.tool;
+  if (i === 0) return r.done ? "Planned the lookup" : "Thinking";
+  return r.done ? "Read the results" : "Reading the results";
+}
+
+const fmtMs = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 function Message({ m }) {
   if (m.role === "user") return <div className="msg msg-user">{m.text}</div>;

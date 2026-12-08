@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 
 import requests
 
@@ -124,6 +125,33 @@ def _call(name: str, args_json: str) -> str:
         return f"error: bad arguments ({e})"
 
 
+def _summary(out: str) -> str:
+    """One short line about a tool result, for the live progress feed."""
+    if out.startswith("error"):
+        return out[:160]
+    try:
+        v = json.loads(out.split(" (truncated")[0])
+    except json.JSONDecodeError:
+        return f"{len(out)} characters"
+    if isinstance(v, list):
+        return f"{len(v)} row{'s' if len(v) != 1 else ''}" + (" (truncated)" if "(truncated" in out else "")
+    return "summary loaded"
+
+
+def _run_step(name: str, args: str, steps: list, emit) -> str:
+    emit({"type": "tool_start", "tool": name, "args": args})
+    t0 = time.monotonic()
+    out = _call(name, args)
+    steps.append({"tool": name, "args": args, "result": out[:600]})
+    emit({"type": "tool_done", "tool": name, "ok": not out.startswith("error"), "summary": _summary(out),
+          "ms": round((time.monotonic() - t0) * 1000)})
+    return out
+
+
+def _noop(_event: dict) -> None:
+    pass
+
+
 # ------------------------------------------------------------------ providers
 def _load_env() -> None:
     env = config.ROOT / ".env"
@@ -134,7 +162,7 @@ def _load_env() -> None:
                 os.environ.setdefault(k.strip(), v.strip())
 
 
-def _answer_zai(question: str, model: str, steps: list) -> str:
+def _answer_zai(question: str, model: str, steps: list, emit=_noop) -> str:
     key = os.environ.get("ZAI_API_KEY")
     if not key:
         return "ZAI_API_KEY is not set (put it in .env)."
@@ -142,7 +170,8 @@ def _answer_zai(question: str, model: str, steps: list) -> str:
                                                "parameters": {"type": "object", "properties": p, "required": r}}}
              for n, (_, d, p, r) in TOOLS.items()]
     msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
-    for _ in range(MAX_STEPS):
+    for i in range(MAX_STEPS):
+        emit({"type": "thinking", "round": i + 1})
         r = requests.post(ZAI_URL, headers={"Authorization": f"Bearer {key}"}, timeout=180,
                           json={"model": model, "messages": msgs, "tools": tools, "tool_choice": "auto", "temperature": 0.2})
         r.raise_for_status()
@@ -153,20 +182,20 @@ def _answer_zai(question: str, model: str, steps: list) -> str:
         if not calls:
             return msg.get("content") or "(empty answer)"
         for c in calls:
-            out = _call(c["function"]["name"], c["function"].get("arguments"))
-            steps.append({"tool": c["function"]["name"], "args": c["function"].get("arguments"), "result": out[:600]})
+            out = _run_step(c["function"]["name"], c["function"].get("arguments"), steps, emit)
             msgs.append({"role": "tool", "tool_call_id": c["id"], "content": out[:20000]})
     return "Stopped: too many tool steps without an answer."
 
 
-def _answer_anthropic(question: str, model: str, steps: list) -> str:
+def _answer_anthropic(question: str, model: str, steps: list, emit=_noop) -> str:
     import anthropic
 
     client = anthropic.Anthropic()
     tools = [{"name": n, "description": d, "input_schema": {"type": "object", "properties": p, "required": r}}
              for n, (_, d, p, r) in TOOLS.items()]
     msgs = [{"role": "user", "content": question}]
-    for _ in range(MAX_STEPS):
+    for i in range(MAX_STEPS):
+        emit({"type": "thinking", "round": i + 1})
         resp = client.messages.create(model=model, max_tokens=16000, system=SYSTEM, tools=tools,
                                       thinking={"type": "adaptive"}, messages=msgs)
         if resp.stop_reason == "refusal":
@@ -177,24 +206,24 @@ def _answer_anthropic(question: str, model: str, steps: list) -> str:
             return "".join(b.text for b in resp.content if b.type == "text")
         results = []
         for u in uses:
-            out = _call(u.name, json.dumps(u.input))
-            steps.append({"tool": u.name, "args": json.dumps(u.input), "result": out[:600]})
+            out = _run_step(u.name, json.dumps(u.input), steps, emit)
             results.append({"type": "tool_result", "tool_use_id": u.id, "content": out[:20000]})
         msgs.append({"role": "user", "content": results})
     return "Stopped: too many tool steps without an answer."
 
 
-def ask(question: str) -> dict:
-    """Answer plus the tool steps taken (for the chat panel)."""
+def ask(question: str, on_event=_noop) -> dict:
+    """Answer plus the tool steps taken (for the chat panel). `on_event` receives live
+    progress: thinking (an LLM round starts), tool_start, tool_done."""
     _load_env()
     provider = os.environ.get("WXP_LLM", "zai")
     steps: list = []
     if provider == "anthropic":
         model = os.environ.get("WXP_LLM_MODEL", "claude-opus-5")
-        text = _answer_anthropic(question, model, steps)
+        text = _answer_anthropic(question, model, steps, on_event)
     else:
         model = os.environ.get("WXP_LLM_MODEL", "glm-5.4")
-        text = _answer_zai(question, model, steps)
+        text = _answer_zai(question, model, steps, on_event)
     body, _, limits = text.partition("Data limits:")
     return {"answer": body.strip(), "data_limits": limits.strip() or None, "steps": steps,
             "provider": provider, "model": model}

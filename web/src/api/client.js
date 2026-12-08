@@ -31,6 +31,38 @@ export const api = {
     if (!res.ok) throw new Error(body.detail || res.statusText);
     return body;
   },
+  /** Streams the agent's progress: calls onEvent for each event, resolves with the answer. */
+  askStream: async (question, onEvent, signal) => {
+    const res = await fetch("/api/ask/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+      signal,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || res.statusText);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue; // keep-alive
+        const ev = JSON.parse(line);
+        if (ev.type === "answer") return ev;
+        if (ev.type === "error") throw new Error(ev.detail);
+        onEvent(ev);
+      }
+    }
+    throw new Error("The answer stream ended early.");
+  },
 };
 
 /** useApi(() => api.map(v, d), [v, d]) -> { data, error, loading } */

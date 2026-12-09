@@ -89,8 +89,8 @@ export function DayForecastPanel() {
             <DayPriceChart rows={d.rows} selected={sel.block} onSelect={setBlock} />
             <p className="muted dayfc-foot">
               Day accuracy = 100 − total absolute error ÷ total actual price for the day.
-              {d.range_hit_day_pct != null && ` The 90% range held for ${d.range_hit_day_pct.toFixed(0)}% of this day's blocks`}
-              {d.range_hit_all_pct != null && ` and ${d.range_hit_all_pct.toFixed(0)}% of blocks over the backtest year (it aims for 90%).`}{" "}
+              {d.range_hit_day_pct != null && ` The 90% range held for ${d.range_hit_day_pct.toFixed(0)}% of this day's blocks.`}
+              {d.range_hit_all_pct != null && ` Over the backtest year it held for ${d.range_hit_all_pct.toFixed(0)}% of blocks (it aims for 90%).`}{" "}
               Model: 15-minute system forecast from weather + price-cap classifier; trained weekly on a Mac, run here each
               morning at 09:30 IST.
             </p>

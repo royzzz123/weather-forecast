@@ -18,6 +18,7 @@ export const api = {
   mcpMetrics: () => get("/api/mcp/metrics"),
   mcpStage1: () => get("/api/mcp/stage1"),
   mcpV2: () => get("/api/mcp/v2"),
+  mcpDay: (date) => get(`/api/mcp/day${date ? `?date=${date}` : ""}`),
   mcpPredictions: (days = 7) => get(`/api/mcp/predictions?days=${days}`),
   pricesDaily: () => get("/api/prices/daily"),
   quality: () => get("/api/quality"),

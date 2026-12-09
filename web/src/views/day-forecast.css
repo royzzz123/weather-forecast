@@ -1,0 +1,24 @@
+/* Day-ahead price forecast panel: readout card, day accuracy, block slider. Tokens only. */
+.dayfc-nav { display: flex; align-items: flex-end; gap: 6px; }
+.dayfc-nav .dh-button { min-width: 32px; }
+.dayfc-top { display: flex; justify-content: flex-end; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.dayfc-acc-label { font-size: 12.5px; color: var(--dh-muted); }
+.dayfc-acc { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--dh-fg); }
+.dayfc-readout {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+  background: var(--dh-well); border-radius: 12px; padding: 12px 16px; margin-bottom: 12px;
+}
+.dayfc-readout div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dayfc-readout span { font-size: 12px; color: var(--dh-muted); }
+.dayfc-readout b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dayfc-readout b.fc { color: var(--viz-1); }
+.dayfc-foot { font-size: 12.5px; margin-top: 6px; }
+.day-price svg { display: block; outline: none; }
+.day-price svg:focus-visible { box-shadow: 0 0 0 2px var(--viz-1); border-radius: 6px; }
+.day-price-sel { fill: var(--dh-fg); opacity: 0.07; }
+.day-price-ends text { font-size: 12px; fill: var(--dh-fg); }
+.day-price-slider input { width: 100%; accent-color: var(--viz-1); }
+@media (max-width: 720px) {
+  .dayfc-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dayfc-readout b { font-size: 18px; }
+}

@@ -239,6 +239,35 @@ def mcp_v2():
             "stage1_block": _v2("mcp_v2_stage1_block"), "learning_curve": _v2("mcp_v2_learning_curve")}
 
 
+def _day_view_src() -> str | None:
+    for src in ("gold.mcp_v2_day_view", f"read_parquet('{config.GOLD_EXPORT / 'mcp_v2_day_view.parquet'}')"):
+        try:
+            _q(f"SELECT 1 FROM {src} LIMIT 1")
+            return src
+        except Exception:
+            continue
+    return None
+
+
+@app.get("/api/mcp/day")
+def mcp_day(date: str | None = None):
+    """One delivery day: forecast vs actual MCP per 15-minute block with its 90 % range, the
+    day's accuracy (100 - WAPE) and how often the range held, that day and over all days."""
+    src = _day_view_src()
+    if src is None:
+        return {"dates": [], "rows": []}
+    dates = [str(d)[:10] for d in _q(f"SELECT DISTINCT date FROM {src} ORDER BY 1").date]
+    day = date if date in dates else dates[-1]
+    rows = _q(f"""SELECT block, delivery_start_ist AS t, mcp, forecast, lo, hi FROM {src}
+                  WHERE date = CAST(? AS DATE) ORDER BY block""", [day])
+    allc = _q(f"SELECT avg(CASE WHEN mcp BETWEEN lo - 1e-6 AND hi + 1e-6 THEN 1 ELSE 0 END) AS c, any_value(model) AS model FROM {src}")
+    acc = 100 - 100 * (rows.forecast - rows.mcp).abs().sum() / rows.mcp.sum()
+    inside = ((rows.mcp >= rows.lo - 1e-6) & (rows.mcp <= rows.hi + 1e-6)).mean()
+    return {"dates": dates, "date": day, "model": allc.model.iloc[0], "accuracy_pct": round(float(acc), 1),
+            "range_hit_day_pct": round(100 * float(inside), 1), "range_hit_all_pct": round(100 * float(allc.c.iloc[0]), 1),
+            "rows": _records(rows)}
+
+
 @app.get("/api/mcp/stage1")
 def mcp_stage1():
     try:

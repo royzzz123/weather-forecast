@@ -5,6 +5,7 @@ import { DataTable, fmt, fmtInt } from "../charts/parts.jsx";
 import { Async, KpiTile, Panel } from "../components/ui.jsx";
 import { EmptyState, Notice } from "../ds/index.js";
 import { api, useApi } from "../api/client.js";
+import { DayForecastPanel } from "./DayForecastPanel.jsx";
 
 const NAMES = {
   naive_d1: "Yesterday, same block",
@@ -173,6 +174,7 @@ export function PricesView() {
 
   return (
     <div className="stack">
+      <DayForecastPanel />
       <V2Panel />
       <V2Stage1 />
       <Async state={metrics}>

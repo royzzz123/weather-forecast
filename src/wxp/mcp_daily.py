@@ -591,6 +591,31 @@ def backtest(test_days: int = 42, refit_every: int = 7, train_days: int | None =
     return p
 
 
+# ------------------------------------------------------------------ day view with a 90 % range
+def day_view(p: pd.DataFrame, model: str, calib_days: int = 28, level: float = 0.90) -> pd.DataFrame:
+    """Forecast, actual and a 90 % range per block for every test day. The range is
+    split-conformal: for day D, the 5th-95th percentile of this model's own out-of-sample errors
+    over the `calib_days` before D, for the same hour of day, added to D's forecast and clipped to
+    the exchange's [0, 10,000] band. Only errors from days already settled are used, so the range
+    is as honest as the forecast. The first `calib_days` days have no range."""
+    d = p[["date", "block", "delivery_start_ist", "mcp", model]].rename(columns={model: "forecast"}).copy()
+    d["hour"] = (d.block - 1) // 4
+    d["err"] = d.mcp - d.forecast
+    lo_q, hi_q = (1 - level) / 2, 1 - (1 - level) / 2
+    days = sorted(d.date.unique())
+    out = []
+    for day in days[calib_days:]:
+        past = d[(d.date < day) & (d.date >= day - pd.Timedelta(days=calib_days))]
+        q = past.groupby("hour").err.quantile([lo_q, hi_q]).unstack()
+        cur = d[d.date == day].merge(q.rename(columns={lo_q: "e_lo", hi_q: "e_hi"}), left_on="hour", right_index=True, how="left")
+        cur["lo"] = np.clip(cur.forecast + cur.e_lo, 0, CAP)
+        cur["hi"] = np.clip(cur.forecast + cur.e_hi, 0, CAP)
+        out.append(cur)
+    v = pd.concat(out)
+    v["model"] = model
+    return v[["date", "block", "delivery_start_ist", "mcp", "forecast", "lo", "hi", "model"]]
+
+
 # ------------------------------------------------------------------ evaluation with uncertainty
 def score(p: pd.DataFrame, models: list[str], ref: str = "gbm_calendar", n_boot: int = 1000) -> pd.DataFrame:
     """Arborum's metrics plus 95 % CIs (day-block bootstrap: blocks within a day are correlated)

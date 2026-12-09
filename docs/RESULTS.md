@@ -56,38 +56,38 @@ Mean 2 m temperature over the period for coastal and small regions under three r
 
 | state       | variable   |   lead_day |   n |   bias |   mae |   rmse |
 |:------------|:-----------|-----------:|----:|-------:|------:|-------:|
-| Goa         | ghi_wm2    |          1 | 329 |  -6.98 | 12.84 |  23.85 |
-| Goa         | ghi_wm2    |          2 | 336 |  -6.72 | 13.58 |  26.57 |
-| Goa         | ghi_wm2    |          3 | 336 |  -6.10 | 14.26 |  26.94 |
-| Goa         | ghi_wm2    |          4 | 322 | -11.00 | 18.12 |  34.26 |
-| Kerala      | ghi_wm2    |          1 | 329 |   6.25 | 13.58 |  29.35 |
-| Kerala      | ghi_wm2    |          2 | 336 |  -1.76 | 12.47 |  24.22 |
-| Kerala      | ghi_wm2    |          3 | 336 |   1.56 | 15.43 |  32.33 |
-| Kerala      | ghi_wm2    |          4 | 322 |  -3.41 | 18.06 |  37.15 |
+| Goa         | ghi_wm2    |          1 | 161 |  -6.50 | 13.71 |  24.75 |
+| Goa         | ghi_wm2    |          2 | 168 |  -6.23 | 14.22 |  26.53 |
+| Goa         | ghi_wm2    |          3 | 168 |  -5.56 | 14.40 |  26.46 |
+| Goa         | ghi_wm2    |          4 | 161 | -10.19 | 17.83 |  32.49 |
+| Kerala      | ghi_wm2    |          1 | 161 |   6.74 | 13.87 |  28.38 |
+| Kerala      | ghi_wm2    |          2 | 168 |  -1.36 | 12.55 |  24.10 |
+| Kerala      | ghi_wm2    |          3 | 168 |   1.93 | 15.27 |  31.39 |
+| Kerala      | ghi_wm2    |          4 | 161 |  -2.64 | 17.51 |  35.84 |
 | Maharashtra | ghi_wm2    |          1 | 161 |  -0.76 |  6.84 |  12.40 |
 | Maharashtra | ghi_wm2    |          2 | 168 |   1.17 |  6.45 |  11.47 |
 | Maharashtra | ghi_wm2    |          3 | 168 |   2.18 |  6.42 |  11.54 |
 | Maharashtra | ghi_wm2    |          4 | 161 |   3.15 |  7.22 |  12.13 |
-| Goa         | t2m_c      |          1 | 336 |  -0.40 |  0.86 |   1.04 |
-| Goa         | t2m_c      |          2 | 336 |  -0.71 |  1.03 |   1.27 |
-| Goa         | t2m_c      |          3 | 336 |  -0.76 |  1.12 |   1.33 |
-| Goa         | t2m_c      |          4 | 322 |  -0.85 |  1.30 |   1.49 |
-| Kerala      | t2m_c      |          1 | 336 |  -0.87 |  1.16 |   1.36 |
-| Kerala      | t2m_c      |          2 | 336 |  -1.29 |  1.40 |   1.61 |
-| Kerala      | t2m_c      |          3 | 336 |  -1.42 |  1.51 |   1.71 |
-| Kerala      | t2m_c      |          4 | 322 |  -1.53 |  1.62 |   1.87 |
+| Goa         | t2m_c      |          1 | 168 |  -0.39 |  0.78 |   0.96 |
+| Goa         | t2m_c      |          2 | 168 |  -0.69 |  0.96 |   1.22 |
+| Goa         | t2m_c      |          3 | 168 |  -0.75 |  1.06 |   1.27 |
+| Goa         | t2m_c      |          4 | 161 |  -0.85 |  1.24 |   1.44 |
+| Kerala      | t2m_c      |          1 | 168 |  -0.88 |  1.14 |   1.35 |
+| Kerala      | t2m_c      |          2 | 168 |  -1.31 |  1.40 |   1.61 |
+| Kerala      | t2m_c      |          3 | 168 |  -1.44 |  1.51 |   1.71 |
+| Kerala      | t2m_c      |          4 | 161 |  -1.54 |  1.61 |   1.87 |
 | Maharashtra | t2m_c      |          1 | 168 |  -0.48 |  0.83 |   1.10 |
 | Maharashtra | t2m_c      |          2 | 168 |  -0.47 |  0.85 |   1.11 |
 | Maharashtra | t2m_c      |          3 | 168 |  -0.46 |  0.93 |   1.17 |
 | Maharashtra | t2m_c      |          4 | 161 |  -0.40 |  0.95 |   1.20 |
-| Goa         | ws100_ms   |          1 | 336 |   0.37 |  0.77 |   1.01 |
-| Goa         | ws100_ms   |          2 | 336 |   0.02 |  0.62 |   0.80 |
-| Goa         | ws100_ms   |          3 | 336 |  -0.05 |  0.71 |   0.90 |
-| Goa         | ws100_ms   |          4 | 322 |  -0.00 |  0.87 |   1.06 |
-| Kerala      | ws100_ms   |          1 | 336 |   0.64 |  0.66 |   0.75 |
-| Kerala      | ws100_ms   |          2 | 336 |   0.50 |  0.57 |   0.71 |
-| Kerala      | ws100_ms   |          3 | 336 |   0.39 |  0.45 |   0.57 |
-| Kerala      | ws100_ms   |          4 | 322 |   0.33 |  0.51 |   0.65 |
+| Goa         | ws100_ms   |          1 | 168 |   0.41 |  0.75 |   0.99 |
+| Goa         | ws100_ms   |          2 | 168 |   0.06 |  0.58 |   0.74 |
+| Goa         | ws100_ms   |          3 | 168 |  -0.01 |  0.65 |   0.83 |
+| Goa         | ws100_ms   |          4 | 161 |   0.06 |  0.83 |   1.03 |
+| Kerala      | ws100_ms   |          1 | 168 |   0.56 |  0.58 |   0.66 |
+| Kerala      | ws100_ms   |          2 | 168 |   0.43 |  0.51 |   0.65 |
+| Kerala      | ws100_ms   |          3 | 168 |   0.33 |  0.41 |   0.51 |
+| Kerala      | ws100_ms   |          4 | 161 |   0.26 |  0.47 |   0.61 |
 | Maharashtra | ws100_ms   |          1 | 168 |   0.20 |  0.24 |   0.31 |
 | Maharashtra | ws100_ms   |          2 | 168 |   0.11 |  0.22 |   0.28 |
 | Maharashtra | ws100_ms   |          3 | 168 |   0.08 |  0.21 |   0.27 |
@@ -126,33 +126,70 @@ Error grows with lead day; ERA5 is itself a model, so this is forecast-vs-reanal
 
 Shortage is zero for all three states in this week, so the 'shortfall' signal is flat; seven days are too few to fit a temperature-demand slope (needs a season).
 
-## 5. IEX DAM MCP forecast: a two-stage causal backtest
+## 5. IEX DAM MCP forecast, v1 (5 months of history): a two-stage causal backtest
 
 Forecast made at 10:00 IST on T-1 for all 96 blocks of T (Arborum's published setting). Inputs are only what was published by then: prices up to T-1, the newest weather run (00 or 18 UTC, available at run + 8 h), Grid-India all-India demand/solar/wind up to T-3. Last 42 delivery days, weekly refit, every model scored on the same blocks. Stage-1 and model settings were chosen on the 42 days before the test window.
 
 | model             |   mae_paise_kwh |   daily_wape_pct |   hit40_pct |   hit50_pct |   hit60_pct |   n_days |
 |:------------------|----------------:|-----------------:|------------:|------------:|------------:|---------:|
-| gbm_causal_oracle |            55.5 |             14.2 |        60.9 |        69.1 |        75.3 |       42 |
-| gbm_calendar      |            59.3 |             15.6 |        62.5 |        68.9 |        72.8 |       42 |
-| gbm_weather       |            60.8 |             15.9 |        60.1 |        67.1 |        71.4 |       42 |
-| gbm_causal        |            63.6 |             16.7 |        55.8 |        62.2 |        68.0 |       42 |
-| naive_d1          |            65.7 |             17.8 |        62.7 |        68.7 |        72.5 |       42 |
-| naive_d7          |           124.5 |             32.9 |        39.0 |        45.4 |        50.3 |       42 |
+| gbm_causal_oracle |            55.3 |             13.9 |        61.2 |        69.3 |        75.8 |       41 |
+| gbm_calendar      |            58.3 |             15.7 |        64.4 |        70.4 |        74.5 |       41 |
+| gbm_weather       |            59.4 |             15.6 |        60.8 |        67.4 |        72.4 |       41 |
+| gbm_causal        |            61.3 |             15.6 |        58.6 |        65.4 |        70.4 |       41 |
+| naive_d1          |            64.9 |             17.5 |        63.4 |        69.3 |        73.1 |       41 |
+| naive_d7          |           115.0 |             30.1 |        40.9 |        47.4 |        52.3 |       41 |
 
 Stage 1 (weather -> system), out of sample, against repeating the latest published day (T-3):
 
 | target        |   mae_mw |   wape_pct |   persistence_mae_mw |    n |
 |:--------------|---------:|-----------:|---------------------:|-----:|
-| demand_mw     |     8437 |          4 |                 7434 | 4032 |
-| solar_mw      |     2027 |          8 |                 2027 | 4032 |
-| wind_mw       |     2029 |         31 |                 3053 | 4032 |
-| net_demand_mw |     9108 |          6 |                 8227 | 4032 |
+| demand_mw     |     8169 |          4 |                 7351 | 3936 |
+| solar_mw      |     2015 |          8 |                 2015 | 3936 |
+| wind_mw       |     1812 |         29 |                 2823 | 3936 |
+| net_demand_mw |     8694 |          5 |                 8033 | 3936 |
 
 **Findings.**
 - The causal route is real: with the *actual* net demand of T (`gbm_causal_oracle`) the price error falls from 59.3 to 55.5 paise/kWh (about 6%).
 - Our stage 1 is the bottleneck: predicted all-India net demand does not beat repeating the latest published day, so the deployable causal model (`gbm_causal`) does not beat prices + calendar. Raw weather fed straight to the price model does not help either.
-- Reference, different test period: Arborum's published benchmark (1 Jul 2025 - 31 Oct 2026) reports 64.5 paise/kWh for the previous day and 39.0 for its model. Our previous-day baseline is 65.7 here, so the data and setup line up; our best deployable model (59.3) sits near their Chronos-2 baseline (58.8).
-- Next steps that target the bottleneck: state-level demand models driven by population-weighted state weather from this product (the state demand is already in silver.psp_state_daily), the 18 UTC runs (available at the cut-off, download pending on API quota), supply-side inputs (coal stocks, outages), and a longer history so winter and summer are both in training.
+- These were the v1 findings with five months of history. v2 (section 5b) acts on them: three years of history, state-level demand from population-weighted weather, 15-minute stage-1 models, a price-cap classifier.
+
+## 5b. IEX DAM MCP forecast, v2 (3 years of history): what is deployed
+
+Same information boundary as v1 (decision 10:00 IST on T-1). Weather is ECMWF as forecast at least 48 h before each hour (Open-Meteo Previous Runs, checked against stored runs). Stage 1 forecasts all-India demand (sum of state models), solar and wind per 15-minute block; stage 2 forecasts the price, with a classifier for blocks that clear at the 10,000 Rs/MWh cap. Weekly refits; each week predicted by a model that never saw it. Full method, ablations and negative results: docs/RESEARCH.md. Recreate: `wxp reproduce --level full`.
+
+**On Arborum's own benchmark window (1 Jul 2025 - 31 Oct 2026, 488 days):**
+
+| model                     |   mae_paise_kwh |   mae_ci_lo |   mae_ci_hi |   daily_wape_pct |   hit40_pct |   hit50_pct |   hit60_pct |   n_days |
+|:--------------------------|----------------:|------------:|------------:|-----------------:|------------:|------------:|------------:|---------:|
+| gbm_causal_block_capaware |            48.6 |        45.5 |        51.7 |             12.3 |        70.3 |        76.5 |        81.1 |    488.0 |
+| gbm_weather_capaware      |            49.3 |        46.2 |        52.7 |             12.5 |        70.3 |        76.3 |        80.8 |    488.0 |
+| gbm_calendar_capaware     |            49.6 |        46.5 |        53.1 |             12.6 |        69.9 |        76.0 |        80.6 |    488.0 |
+| gbm_calendar              |            52.0 |        48.9 |        55.4 |             13.0 |        67.1 |        74.1 |        79.0 |    488.0 |
+| naive_d1                  |            64.5 |        59.9 |        68.7 |             16.9 |        63.3 |        69.2 |        74.0 |    488.0 |
+| naive_d7                  |           112.7 |       105.4 |       120.4 |             27.7 |        47.2 |        53.4 |        58.8 |    488.0 |
+
+Arborum publishes 39.0 paise/kWh for its model, 58.8 for Chronos-2 and 64.5 for the previous day on this window. Our previous-day baseline lands on the same value, so window and metric line up: our deployed model is 25 % better than the previous day and 17 % better than Chronos-2, and about 20 % behind Arborum's model.
+
+**Ablations over a full year (8 Dec 2025 - 7 Dec 2026, 364 days)**, p = Holm-adjusted Diebold-Mariano against prices + calendar:
+
+| model                          |   mae_paise_kwh |   mae_ci_lo |   mae_ci_hi |   daily_wape_pct |   hit50_pct |   dm_p_holm |   n_days |
+|:-------------------------------|----------------:|------------:|------------:|-----------------:|------------:|------------:|---------:|
+| gbm_causal_block_capaware      |           50.02 |       46.24 |       53.93 |            11.44 |       77.72 |        0.00 |   364.00 |
+| gbm_causal_block_oracle        |           50.07 |       46.73 |       53.57 |            11.22 |       75.98 |        0.00 |   364.00 |
+| gbm_weather_capaware           |           50.87 |       46.98 |       54.68 |            11.67 |       76.97 |        0.00 |   364.00 |
+| gbm_calendar_capaware          |           51.27 |       47.35 |       55.36 |            11.77 |       76.63 |        0.00 |   364.00 |
+| gbm_causal_block_capaware_nowx |           51.75 |       47.87 |       55.96 |            11.85 |       76.49 |        0.01 |   364.00 |
+| gbm_weather                    |           53.45 |       49.65 |       57.30 |            12.03 |       74.65 |        0.07 |   364.00 |
+| gbm_calendar                   |           53.82 |       50.03 |       57.75 |            12.13 |       74.52 |      nan    |   364.00 |
+| gbm_causal_block_nowx          |           54.90 |       50.95 |       58.91 |            12.29 |       73.88 |        0.01 |   364.00 |
+| naive_d1                       |           63.60 |       58.37 |       68.98 |            14.96 |       70.62 |        0.00 |   364.00 |
+
+Pairwise tests for the deployed model:
+
+| question                                              |   mae_paise_kwh |   dm_vs_ref_t |   dm_vs_ref_p |
+|:------------------------------------------------------|----------------:|--------------:|--------------:|
+| system forecast vs calendar, both with cap classifier |          50.015 |        -2.580 |         0.010 |
+| with vs without weather                               |          50.015 |        -3.338 |         0.001 |
 
 ## 6. Terrain-height correction
 
@@ -195,14 +232,16 @@ Height correction matters most where the model terrain is far from the target: G
 
 ## 8. Station-trained correction (MOS) for ECMWF 0.25
 
-| design                                      | method           |     n |   mae |   bias |
-|:--------------------------------------------|:-----------------|------:|------:|-------:|
-| leave-one-station-out, Sep 1 - Nov 20 runs  | raw cell         | 88729 |  1.68 |  -1.04 |
-| leave-one-station-out, Sep 1 - Nov 20 runs  | height-corrected | 88729 |  1.76 |  -1.18 |
-| leave-one-station-out, Sep 1 - Nov 20 runs  | MOS              | 88729 |  1.32 |  -0.19 |
-| train Sep 1 - Nov 20, test Nov 21 - 30 runs | raw cell         | 10574 |  1.74 |  -0.68 |
-| train Sep 1 - Nov 20, test Nov 21 - 30 runs | height-corrected | 10574 |  1.77 |  -0.84 |
-| train Sep 1 - Nov 20, test Nov 21 - 30 runs | MOS              | 10574 |  0.98 |   0.14 |
+| design                                      | method                                  |     n |   mae |   bias |
+|:--------------------------------------------|:----------------------------------------|------:|------:|-------:|
+| leave-one-station-out, Sep 1 - Nov 20 runs  | raw cell                                | 88729 |  1.68 |  -1.04 |
+| leave-one-station-out, Sep 1 - Nov 20 runs  | height-corrected                        | 88729 |  1.76 |  -1.18 |
+| leave-one-station-out, Sep 1 - Nov 20 runs  | MOS                                     | 88729 |  1.32 |  -0.19 |
+| train Sep 1 - Nov 20, test Nov 21 - 30 runs | raw cell                                | 10574 |  1.74 |  -0.68 |
+| train Sep 1 - Nov 20, test Nov 21 - 30 runs | height-corrected                        | 10574 |  1.77 |  -0.84 |
+| train Sep 1 - Nov 20, test Nov 21 - 30 runs | recent-bias removal only                | 10574 |  1.32 |  -0.09 |
+| train Sep 1 - Nov 20, test Nov 21 - 30 runs | MOS                                     | 10574 |  0.98 |   0.14 |
+| train Sep 1 - Nov 20, test Nov 21 - 30 runs | MOS + recent bias (sites with live obs) | 10574 |  0.95 |  -0.03 |
 
 Features: forecast temperature/dewpoint/wind/cloud/GHI, IST hour, lead time, distance to coast. Applied to district forecasts as a separate column (`gold.region_forecast_mos`); airports are not hill or forest districts, so it is labelled rather than swapped in.
 
@@ -211,12 +250,12 @@ Features: forecast temperature/dewpoint/wind/cloud/GHI, IST hour, lead time, dis
 | check_name             | detail    |       n |   files |
 |:-----------------------|:----------|--------:|--------:|
 | null                   | ghi_wm2   | 2106.00 |      61 |
-| clipped_small_negative | precip_mm | 1842.00 |      96 |
+| clipped_small_negative | precip_mm | 1940.00 |     118 |
 | null                   | ws10_ms   | 1440.00 |       2 |
-| null                   | rh2m_pct  | 1440.00 |       2 |
 | null                   | t2m_c     | 1440.00 |       2 |
 | null                   | ws100_ms  | 1440.00 |       2 |
-| null                   | d2m_c     | 1440.00 |       2 |
-| null                   | cloud_pct | 1440.00 |       2 |
 | null                   | precip_mm | 1440.00 |       2 |
+| null                   | d2m_c     | 1440.00 |       2 |
+| null                   | rh2m_pct  | 1440.00 |       2 |
+| null                   | cloud_pct | 1440.00 |       2 |
 | out_of_range           | ghi_wm2   |  666.00 |      59 |

@@ -17,5 +17,7 @@
  "One year: repeat yesterday": 63.6038,
  "One year: best model accuracy (100 - daily WAPE)": 88.5596,
  "One year: 90% range held": 85.8755,
- "One year: system forecast vs calendar (both + cap), DM p-value": 0.0103
+ "One year: system forecast vs calendar (both + cap), DM p-value": 0.0103,
+ "Arborum's window (488 days): our best model": 48.5566,
+ "Arborum's window: repeat yesterday (they publish 64.5)": 64.4715
 }

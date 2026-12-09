@@ -109,6 +109,17 @@ function V2Panel() {
               valueFormat={(v) => v.toFixed(1)}
               unit="paise/kWh MAE"
             />
+            {d.arborum_window?.length > 0 && (() => {
+              const ours = d.arborum_window.find((r) => r.model === "gbm_causal_block_capaware");
+              const prev = d.arborum_window.find((r) => r.model === "naive_d1");
+              return ours ? (
+                <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>
+                  On Arborum's own benchmark window (1 Jul 2025 – 31 Oct 2026, 488 days) this model scores{" "}
+                  <b>{fmt(ours.mae_paise_kwh, 1)} p/kWh</b>; Arborum publishes 39.0 for its model, 58.8 for Chronos-2 and 64.5 for the
+                  previous day (ours: {fmt(prev?.mae_paise_kwh, 1)}, so the window and metric line up).
+                </p>
+              ) : null;
+            })()}
             {ref && short.length > 0 && (
               <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>
                 The same calendar model trained on only the last 5 months scores{" "}

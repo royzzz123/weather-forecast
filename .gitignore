@@ -20,3 +20,5 @@ web/src/ds/*/
 !web/src/ds/index.js
 .DS_Store
 deploy/mac/env
+# Grid-India reports beyond the study week: restore with wxp fetch-history or the release bundle (REPRODUCE.md)
+data/bronze/psp/

@@ -236,7 +236,8 @@ def mcp_v2():
     """3-year hierarchical model: metrics with 95 % CIs and DM tests, history ablation, stage 1."""
     return {"rows": _v2("mcp_v2_metrics", "ORDER BY history, mae_paise_kwh"),
             "stage1": _v2("mcp_v2_stage1", "ORDER BY target, mae"),
-            "stage1_block": _v2("mcp_v2_stage1_block"), "learning_curve": _v2("mcp_v2_learning_curve")}
+            "stage1_block": _v2("mcp_v2_stage1_block"), "learning_curve": _v2("mcp_v2_learning_curve"),
+            "arborum_window": _v2("mcp_v2_arborum_window", "ORDER BY mae_paise_kwh")}
 
 
 def _day_view_src() -> str | None:

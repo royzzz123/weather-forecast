@@ -189,6 +189,11 @@ model against 64.5 for the previous day, so there is still a large gap; the leve
 (longer history, state-level demand, censoring, block-level system state) are the ones that
 moved this number, and the next steps below are where the rest likely is.
 
+**On Arborum's own window** (1 Jul 2025 - 31 Oct 2026, 488 days; `mcp_daily.run_benchmark_window`): the
+deployed model scores **48.6 paise/kWh** (95 % interval 45.5 - 51.7). Our previous-day baseline scores
+64.47 against their published 64.5, so window and metric line up. That is 25 % better than the previous
+day, 17 % better than Chronos-2 (58.8), and about 20 % behind Arborum's model (39.0).
+
 ## 2. Population-weighted weather
 
 Area averages answer "what was the weather over this district"; demand follows where people

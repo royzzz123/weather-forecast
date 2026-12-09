@@ -72,7 +72,7 @@ def write() -> dict:
     except Exception as e:  # PSP optional
         out.append(f"(PSP not available: {e})")
 
-    out += ["## 5. IEX DAM MCP forecast: a two-stage causal backtest", "",
+    out += ["## 5. IEX DAM MCP forecast, v1 (5 months of history): a two-stage causal backtest", "",
             "Forecast made at 10:00 IST on T-1 for all 96 blocks of T (Arborum's published setting). Inputs are only what "
             "was published by then: prices up to T-1, the newest weather run (00 or 18 UTC, available at run + 8 h), "
             "Grid-India all-India demand/solar/wind up to T-3. Last 42 delivery days, weekly refit, every model scored on "
@@ -89,15 +89,36 @@ def write() -> dict:
                 "- Our stage 1 is the bottleneck: predicted all-India net demand does not beat repeating the latest published "
                 "day, so the deployable causal model (`gbm_causal`) does not beat prices + calendar. Raw weather fed straight "
                 "to the price model does not help either.",
-                "- Reference, different test period: Arborum's published benchmark (1 Jul 2025 - 31 Oct 2026) reports 64.5 "
-                "paise/kWh for the previous day and 39.0 for its model. Our previous-day baseline is 65.7 here, so the data "
-                "and setup line up; our best deployable model (59.3) sits near their Chronos-2 baseline (58.8).",
-                "- Next steps that target the bottleneck: state-level demand models driven by population-weighted state "
-                "weather from this product (the state demand is already in silver.psp_state_daily), the 18 UTC runs "
-                "(available at the cut-off, download pending on API quota), supply-side inputs (coal stocks, outages), "
-                "and a longer history so winter and summer are both in training.", ""]
+                "- These were the v1 findings with five months of history. v2 (section 5b) acts on them: three years of "
+                "history, state-level demand from population-weighted weather, 15-minute stage-1 models, a price-cap "
+                "classifier.", ""]
     except Exception as e:
         out.append(f"(run `wxp mcp` first: {e})")
+
+    out += ["## 5b. IEX DAM MCP forecast, v2 (3 years of history): what is deployed", "",
+            "Same information boundary as v1 (decision 10:00 IST on T-1). Weather is ECMWF as forecast at least 48 h "
+            "before each hour (Open-Meteo Previous Runs, checked against stored runs). Stage 1 forecasts all-India demand "
+            "(sum of state models), solar and wind per 15-minute block; stage 2 forecasts the price, with a classifier for "
+            "blocks that clear at the 10,000 Rs/MWh cap. Weekly refits; each week predicted by a model that never saw it. "
+            "Full method, ablations and negative results: docs/RESEARCH.md. Recreate: `wxp reproduce --level full`.", ""]
+    try:
+        aw = q("""SELECT model, mae_paise_kwh, mae_ci_lo, mae_ci_hi, daily_wape_pct, hit40_pct, hit50_pct, hit60_pct, n_days
+                  FROM gold.mcp_v2_arborum_window ORDER BY mae_paise_kwh""")
+        out += ["**On Arborum's own benchmark window (1 Jul 2025 - 31 Oct 2026, 488 days):**", "", _md(aw, ".1f"), "",
+                "Arborum publishes 39.0 paise/kWh for its model, 58.8 for Chronos-2 and 64.5 for the previous day on this "
+                "window. Our previous-day baseline lands on the same value, so window and metric line up: our deployed model "
+                "is 25 % better than the previous day and 17 % better than Chronos-2, and about 20 % behind Arborum's model.", ""]
+    except Exception as e:
+        out.append(f"(run `wxp reproduce --level full`: {e})")
+    try:
+        yr = q("""SELECT model, mae_paise_kwh, mae_ci_lo, mae_ci_hi, daily_wape_pct, hit50_pct, dm_p_holm, n_days
+                  FROM gold.mcp_v2_metrics WHERE history LIKE 'one year%' ORDER BY mae_paise_kwh""")
+        out += ["**Ablations over a full year (8 Dec 2025 - 7 Dec 2026, 364 days)**, p = Holm-adjusted Diebold-Mariano "
+                "against prices + calendar:", "", _md(yr, ".2f"), ""]
+        pw = q("SELECT question, mae_paise_kwh, dm_vs_ref_t, dm_vs_ref_p FROM gold.mcp_v2_pairwise")
+        out += ["Pairwise tests for the deployed model:", "", _md(pw, ".3f"), ""]
+    except Exception as e:
+        out.append(f"(run `wxp reproduce --level full`: {e})")
 
     out += ["## 6. Terrain-height correction", "",
             "Open-Meteo by default moves temperature and dewpoint to the height of a 90 m DEM pixel at the requested "

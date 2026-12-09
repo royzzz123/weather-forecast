@@ -1,7 +1,7 @@
 # Reproduction report (full)
 
-Run 2026-12-09 13:11 UTC on macOS-26.5.2-arm64-arm-64bit, Python 3.12.13.
-**19 of 19 numbers match the reference** (docs/expected_results.json) within tolerance.
+Run 2026-12-09 17:16 UTC on macOS-26.5.2-arm64-arm-64bit, Python 3.12.13.
+**21 of 21 numbers match the reference** (docs/expected_results.json) within tolerance.
 
 | Level | Number | Got | Expected | Tolerance | |
 |---|---|---|---|---|---|
@@ -23,6 +23,8 @@ Run 2026-12-09 13:11 UTC on macOS-26.5.2-arm64-arm-64bit, Python 3.12.13.
 | full | One year: repeat yesterday | 63.60 paise/kWh | 63.60 | ±0.05 | PASS |
 | full | One year: best model accuracy (100 - daily WAPE) | 88.56 % | 88.56 | ±0.3 | PASS |
 | full | One year: system forecast vs calendar (both + cap), DM p-value | 0.01 p | 0.01 | ±0.01 | PASS |
+| full | Arborum's window (488 days): our best model | 48.56 paise/kWh | 48.56 | ±0.3 | PASS |
+| full | Arborum's window: repeat yesterday (they publish 64.5) | 64.47 paise/kWh | 64.47 | ±0.05 | PASS |
 | full | One year: 90% range held | 85.88 % of blocks | 85.88 | ±1.0 | PASS |
 
 Steps and time taken:

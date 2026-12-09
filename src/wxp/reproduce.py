@@ -4,7 +4,8 @@
                                      # reports) or anything missing; public sites, no keys
     wxp reproduce --level core       # weather pipeline, demo, verification      (~10 min)
     wxp reproduce --level prices     # + price models on the 42-day window       (~30 min)
-    wxp reproduce --level full       # + the one-year test and the day view      (~2-3 h)
+    wxp reproduce --level full       # + the one-year test, the day view and
+                                     #   Arborum's 488-day benchmark window      (~3-4 h)
 
 Each level ends by reading the headline numbers back out of the warehouse and comparing them
 with docs/expected_results.json (recorded from the reference run with `--record`). The result
@@ -68,6 +69,10 @@ METRICS = [
         WHERE history LIKE 'one year%' AND model = 'gbm_causal_block_capaware'""", "%", 0.3),
     ("full", "One year: system forecast vs calendar (both + cap), DM p-value", """SELECT dm_vs_ref_p FROM gold.mcp_v2_pairwise
         WHERE question LIKE 'system forecast%'""", "p", 0.01),
+    ("full", "Arborum's window (488 days): our best model", """SELECT mae_paise_kwh FROM gold.mcp_v2_arborum_window
+        WHERE model = 'gbm_causal_block_capaware'""", "paise/kWh", 0.3),
+    ("full", "Arborum's window: repeat yesterday (they publish 64.5)", """SELECT mae_paise_kwh FROM gold.mcp_v2_arborum_window
+        WHERE model = 'naive_d1'""", "paise/kWh", 0.05),
     ("full", "One year: 90% range held", """SELECT 100 * avg(CASE WHEN mcp BETWEEN lo - 1e-6 AND hi + 1e-6 THEN 1 ELSE 0 END)
         FROM gold.mcp_v2_day_view""", "% of blocks", 1.0),
 ]
@@ -118,6 +123,7 @@ def run(level: str = "core") -> list[tuple]:
         _step("v2 price backtest (3 years, 42 days) + learning curve", mcp_daily.run, steps)
     if upto >= 2:
         _step("v2 one-year test + no-weather ablation + day view", mcp_daily.run_year, steps)
+        _step("Arborum's benchmark window (488 days)", mcp_daily.run_benchmark_window, steps)
     return steps
 
 

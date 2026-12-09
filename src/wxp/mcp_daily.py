@@ -704,6 +704,29 @@ def run_year(last: str = "2026-12-07", days: int = 364) -> pd.DataFrame:
     return res
 
 
+ARBORUM_WINDOW = ("2026-10-31", 488)  # 1 Jul 2025 - 31 Oct 2026, Arborum's published benchmark
+ARBORUM_PUBLISHED = {"arborum_model": 39.0, "chronos_2": 58.8, "previous_day": 64.5}  # paise/kWh, from their post
+
+
+def run_benchmark_window() -> pd.DataFrame:
+    """Score the production model and baselines over Arborum's published benchmark window, so
+    our number sits next to theirs on the same days. Our previous-day baseline should land on
+    their published 64.5: that checks the window and metric line up."""
+    last, days = ARBORUM_WINDOW
+    ms = ["gbm_calendar", "gbm_calendar_capaware", "gbm_weather_capaware", PROD_MODEL]
+    _CACHE.clear()
+    p = backtest(days, last=last, models=ms)
+    _CACHE.clear()
+    res = score(p, ["naive_d1", "naive_d7", *ms]).assign(window="1 Jul 2025 - 31 Oct 2026")
+    con = lake.connect()
+    con.execute("CREATE SCHEMA IF NOT EXISTS gold")
+    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_arborum_window AS SELECT * FROM res")
+    config.GOLD_EXPORT.mkdir(parents=True, exist_ok=True)
+    con.execute(f"COPY gold.mcp_v2_arborum_window TO '{config.GOLD_EXPORT / 'mcp_v2_arborum_window.parquet'}' (FORMAT parquet)")
+    con.close()
+    return res
+
+
 # ------------------------------------------------------------------ production: weekly trainer instance, daily forecast on the host
 MODEL_DIR = config.DATA / "models"
 ARTIFACT = MODEL_DIR / "mcp_v2.joblib"

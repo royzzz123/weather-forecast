@@ -135,20 +135,17 @@ Every run writes to `ops.job_run` (status ok / partial / error with detail).
 
 ## 8. MCP forecasting
 
-- **Target:** IEX DAM MCP for all 96 blocks of delivery day T, forecast at **10:00 IST on T−1**. This is Arborum's published setting, and stricter than the 12:00 IST bid deadline.
-- **Information boundary:** one decision time drives everything (`mcp.decision_time`). Each input is the newest thing *published* by then, with a test that checks it:
-  - prices up to T−1;
-  - the newest weather run (00 or 18 UTC) with run + 8 h ≤ decision time. With 18 UTC runs that is the 18 UTC run of T−2; without them, the 00 UTC run of T−2.
-  - Grid-India data up to T−3 (T−2's report appears at 11:00 IST on T−1).
-- **Two stages (a small causal chain: weather → system → price):**
-  1. Stage 1 predicts all-India demand, solar and wind per block for T from weather forecasts, calendar, holidays and the latest published values. Every prediction is out of sample (expanding window, weekly refit). The design per target was chosen on a validation window before the test: demand predicts the *change* from the latest published day; solar repeats the latest day (no model beat it); wind predicts the level.
-  2. Stage 2 predicts price from calendar and price lags, plus either raw weather, the stage-1 predictions ("causal"), or the actual net demand of T (an upper bound).
-- **Metrics** (Arborum's): MAE in paise/kWh, daily WAPE, hit ratio within 40/50/60 paise/kWh.
-- **Result** (RESULTS §5):
-  - Prices + calendar: 59.3 paise/kWh, versus 65.7 for the previous day.
-  - The upper bound with actual net demand: 55.5, so the causal route is worth ~6%.
-  - Deployable causal: 63.6, because stage 1 does not yet beat repeating the latest published day for all-India demand.
-- **Next:** state-level demand models with population-weighted state weather from this product, the 18 UTC runs, supply-side inputs (coal stocks, outages, bid curves) and a longer history.
+- **Target:** IEX DAM MCP for all 96 blocks of delivery day T, forecast at **10:00 IST on T−1** (Arborum's published setting, stricter than the 12:00 IST bid deadline).
+- **Information boundary:** one decision time drives everything (`mcp.decision_time`), checked by a test. Each input is the newest thing *published* by then: prices up to T−1; Grid-India data up to T−3; weather as forecast **at least 48 h before each hour** (Open-Meteo Previous Runs, verified against stored single runs: the value for hour v comes from the run at floor₆(v − 48 h)).
+- **Two stages (weather → power system → price):**
+  1. Stage 1 forecasts the power system for T: all-India daily energy as a **sum of state models** driven by population-weighted state weather (34 WorldPop nodes, 22 states); all-India demand, solar (as a capacity factor) and wind **per 15-minute block**. Out of sample throughout; the stage-1 model fed to stage 2 is chosen on a validation window before the test.
+  2. Stage 2 forecasts the price per block from calendar, price lags, forecast weather and the stage-1 forecasts, plus a **classifier for blocks that clear at the ₹10,000/MWh cap** (where a cap is more likely than not, the MAE-optimal forecast is the cap).
+- **Models:** gradient-boosted trees (scikit-learn HistGradientBoosting), ridge for some daily stage-1 targets. Trained on **3 years** (Oct 2023 on): 110,592 priced blocks, 1,159 Grid-India days, 1.07 M hourly forecast values.
+- **Evaluation:** rolling origin with weekly refits; 95 % intervals by day-block bootstrap; Diebold-Mariano tests, Holm-adjusted.
+- **Results** (RESULTS §5b, RESEARCH §1): on **Arborum's 488-day window, 48.6 paise/kWh** (previous day 64.5, Chronos-2 58.8, Arborum 39.0). Over a separate 364-day year: 50.0, accuracy 88.6 %, 77.7 % of blocks within ±50 paise. Biggest levers: longer history (5 months → 3 years: 66.5 → 50.9 on the same days), the cap classifier, and weather-driven 15-minute system forecasts (p = 0.010 over calendar + cap; p < 0.001 vs the same model without weather).
+- **v1** (`mcp.py`, 5 months of history) is kept as a fixed baseline (58.3 on the 42-day window).
+- **Production:** retrained every Sunday on a temporary AWS instance; the host forecasts tomorrow at 09:30 IST and scores it once IEX publishes (dashboard, "live").
+- **Next:** supply-side inputs (coal stocks, outages, bid curves), a quantile model for the uncapped part, calibrated cap probabilities, a trend term for demand growth.
 
 ## 9. Terrain height, finer grid and station verification (added after geospatial review)
 
@@ -191,8 +188,9 @@ Every run writes to `ops.job_run` (status ok / partial / error with detail).
 
 ## 10. Known limitations
 
-- Weather comes from one model per role: ERA5 for history, IFS for forecasts. No station observations are used, so verification measures agreement with ERA5, not truth.
-- 0.25° (~27 km) cannot resolve Mumbai's sea breeze or the ghats' elevation contrasts. Lapse-rate correction is an open question (see the problem statement).
+- Weather comes from one model per role: ERA5 for history, IFS for forecasts. Airport observations (19 stations) check and correct forecasts, but airports are flat and open, so they don't represent hill or forest districts.
+- 0.25° (~27 km) cannot resolve Mumbai's sea breeze; the 9 km run helps for Goa, Kerala and Mumbai. Height correction uses a standard lapse rate (6.5 °C/km), not a local one.
+- The price model is about 20 % behind Arborum's published model on its own window (48.6 vs 39.0 paise/kWh); its 90 % range holds for ~86 % of blocks, not 90 %.
 - Boundary vintages are mixed (2011 states, 2021 districts). Rajasthan-style district reorganisations after 2021 are not reflected.
 - The free Open-Meteo tier is for non-commercial use and is rate-limited. Production should use a paid key or ECMWF open data / CDS directly; the bronze contract stays the same.
 - The ERA5 preliminary-to-final transition is inferred from data age, and the demo correction is synthetic.

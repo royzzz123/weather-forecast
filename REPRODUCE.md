@@ -51,7 +51,7 @@ Pick a level; each includes the ones above it.
 |---|---|---|---|
 | `core` | regions and weights, bronze → silver → gold, the rerun/correction/late-run demo, airport verification and station correction | ~5 min | no |
 | `prices` | + v1 price model (5 months) and v2 (3 years) on the 42-day window, learning curve, stage-1 skill | ~30-60 min | yes |
-| `full` | + the one-year test (52 weekly refits), the no-weather ablation, the day view with 90 % ranges | ~2-3 h | yes |
+| `full` | + the one-year test (52 weekly refits), the no-weather ablation, the day view with 90 % ranges, Arborum's 488-day benchmark window | ~3-4 h | yes |
 
 ```bash
 wxp reproduce --level core        # or prices / full
@@ -86,6 +86,8 @@ test gave identical results to six decimals.
 | full | One year: repeat yesterday | 63.60 paise/kWh | ±0.05 |
 | full | One year: best model accuracy (100 - daily WAPE) | 88.56 % | ±0.3 |
 | full | One year: system forecast vs calendar (both + cap), DM p-value | 0.010 p | ±0.01 |
+| full | Arborum's window (488 days): our best model | 48.56 paise/kWh | ±0.3 |
+| full | Arborum's window: repeat yesterday (they publish 64.5) | 64.47 paise/kWh | ±0.05 |
 | full | One year: 90% range held | 85.88 % of blocks | ±1.0 |
 
 **Same input files → every number matches** (models and the bootstrap are seeded). With

@@ -42,11 +42,11 @@ Five pages, all built from designs.here free components (`web/src/ds/`), themed 
 
 | Page | What it shows |
 |---|---|
-| Overview | State KPIs (weather + Grid-India demand), district map for any variable/day (small districts hatched), ranking |
+| Day-ahead prices (landing) | Tomorrow's live forecast per 15-minute block with a 90% range and day accuracy, how the forecast is made (infographic), v2/v1 backtests |
+| Geographical overview | State KPIs (weather + Grid-India demand), district map for any variable/day (small districts hatched), ranking |
 | Region explorer | Hourly ERA5 for any district/state against the forecast as it was known at a chosen run (point-in-time); area- or population-weighted |
-| Forecast skill | Forecast vs ERA5 error and bias by lead day, per state |
-| Day-ahead prices | v2 (3 years) and v1 (5 months) backtests with intervals, stage-1 skill, learning curve, last week of predictions |
-| Data quality | Lineage, preliminary/final status per day, every DQ check that fired, low-confidence districts |
+| Forecast skill | Price drivers (demand, solar, wind, net demand) vs persistence; weather forecasts for any of 8 variables vs ERA5 and airports |
+| Data sources | Every source, how raw data becomes district values (pipeline infographic), corrections/reruns/late data, pipeline health, DQ checks |
 
 The ask bar in the top centre (`⌘K` or `/`) runs `wxp ask` behind `/api/ask`; the conversation drops down under it. The left panel collapses to an icon rail (`[`). Every answer shows its data limits and the SQL lookups it made. Frontend layout: `web/README.md`.
 

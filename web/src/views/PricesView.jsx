@@ -6,6 +6,7 @@ import { Async, KpiTile, Panel } from "../components/ui.jsx";
 import { EmptyState, Notice } from "../ds/index.js";
 import { api, useApi } from "../api/client.js";
 import { DayForecastPanel } from "./DayForecastPanel.jsx";
+import { ForecastFlow } from "./ForecastFlow.jsx";
 
 const NAMES = {
   naive_d1: "Yesterday, same block",
@@ -175,6 +176,7 @@ export function PricesView() {
   return (
     <div className="stack">
       <DayForecastPanel />
+      <ForecastFlow />
       <V2Panel />
       <V2Stage1 />
       <Async state={metrics}>

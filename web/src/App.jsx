@@ -8,17 +8,21 @@ import { Sidebar } from "./components/sidebar/Sidebar.jsx";
 import { ThemeSwitch, TopBar } from "./components/topbar/TopBar.jsx";
 import { Async, EraStatus } from "./components/ui.jsx";
 import { MetaContext, dayLabel } from "./lib/meta.jsx";
-import { DEFAULT_ROUTE, NAV, ROUTES } from "./lib/nav.js";
+import { ALIASES, DEFAULT_ROUTE, NAV, ROUTES } from "./lib/nav.js";
 import { usePersisted } from "./lib/usePersisted.js";
 import { Overview } from "./views/Overview.jsx";
 import { PricesView } from "./views/PricesView.jsx";
-import { QualityView } from "./views/QualityView.jsx";
+import { SourcesView } from "./views/SourcesView.jsx";
 import { RegionView } from "./views/RegionView.jsx";
 import { SkillView } from "./views/SkillView.jsx";
 import "./app.css";
 
 function useRoute() {
-  const read = () => (ROUTES[location.hash.split("?")[0]] ? location.hash.split("?")[0] : DEFAULT_ROUTE);
+  const read = () => {
+    const h = location.hash.split("?")[0];
+    const r = ALIASES[h] || h;
+    return ROUTES[r] ? r : DEFAULT_ROUTE;
+  };
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const on = () => setRoute(read());
@@ -107,7 +111,7 @@ export default function App() {
                 {route === "#/region" && <RegionView regionId={regionId} onRegion={setRegionId} />}
                 {route === "#/skill" && <SkillView />}
                 {route === "#/prices" && <PricesView />}
-                {route === "#/quality" && <QualityView />}
+                {route === "#/sources" && <SourcesView />}
               </MetaContext.Provider>
             )}
           </Async>

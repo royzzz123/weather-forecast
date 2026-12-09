@@ -1,4 +1,5 @@
-// Forecast skill: ECMWF IFS vs ERA5 error by lead day, per state.
+// Forecast skill, in two parts: the forecasts of what drives the price (demand, solar, wind), and
+// the weather forecasts themselves (any of the 8 variables, against ERA5 and against airports).
 import { useState } from "react";
 import { LineChart } from "../charts/LineChart.jsx";
 import { DataTable, fmt } from "../charts/parts.jsx";
@@ -7,6 +8,7 @@ import { Notice, Select } from "../ds/index.js";
 import { api, useApi } from "../api/client.js";
 import { useMeta, varGroups, varKey } from "../lib/meta.jsx";
 import { StationsPanel } from "./StationsPanel.jsx";
+import { PriceDriversSkill } from "./PriceDriversSkill.jsx";
 
 const COLORS = ["var(--viz-1)", "var(--viz-2)", "var(--viz-3)"]; // fixed order: state identity, never rank
 
@@ -26,6 +28,19 @@ export function SkillView() {
 
   return (
     <div className="stack">
+      <PriceDriversSkill />
+      <div className="section-head">
+        <div>
+          <h2>Weather forecasts</h2>
+          <p className="muted">
+            ECMWF forecasts against what happened (ERA5), for every district and state. Pick any of the 8 variables; the
+            airport check below is for temperature.
+          </p>
+        </div>
+        <Field>
+          <Select label="Variable" groups={varGroups(meta)} value={v.label} onChange={(l) => setVariable(varKey(meta, l))} />
+        </Field>
+      </div>
       <Async state={ver} lines={[40]}>
         {(d) => {
           const day1 = d.rows.filter((r) => r.lead_day === 1);
@@ -48,7 +63,7 @@ export function SkillView() {
       </Async>
       <StationsPanel />
       <Notice kind="warn" title="What the panels below measure.">
-        Forecast against ERA5, not against weather stations. It shows how well the forecast matched the reanalysis, and how
+        Forecast against ERA5 (the reanalysis), for the variable picked above. It shows how well the forecast matched the reanalysis, and how
         that falls off with lead time. Each lead day has ~70–100 hours per state over this one week.
       </Notice>
       <Async state={ver}>
@@ -57,11 +72,6 @@ export function SkillView() {
             <Panel
               title={`Mean absolute error, ${v.label}`}
               subtitle="Lower is better. Error usually grows with lead time."
-              actions={
-                <Field>
-                  <Select label="Variable" groups={varGroups(meta)} value={v.label} onChange={(l) => setVariable(varKey(meta, l))} />
-                </Field>
-              }
               table={
                 <DataTable
                   columns={[

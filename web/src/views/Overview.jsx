@@ -11,9 +11,12 @@ import { dayLabel, useMeta, varGroups, varKey } from "../lib/meta.jsx";
 export function Overview({ onOpenRegion }) {
   const meta = useMeta();
   const [variable, setVariable] = useState("t2m_c");
-  const [day, setDay] = useState("Week");
-  const days = ["Week", ...meta.days_ist.map((d) => String(Number(d.slice(8))))];
-  const dayIso = day === "Week" ? null : meta.days_ist[days.indexOf(day) - 1];
+  // default view: the last 7 complete IST days of ERA5 (it arrives ~5 days after real time)
+  const recent = meta.days_ist.slice(-7);
+  const weekLabel = `${dayLabel(meta.window.start)} – ${dayLabel(meta.window.end)}`;
+  const [day, setDay] = useState(weekLabel);
+  const days = [weekLabel, ...recent.map(dayLabel)];
+  const dayIso = day === weekLabel ? null : recent[days.indexOf(day) - 1];
   const v = meta.vars[variable];
   const geo = useApi(() => api.geo(), []);
   const map = useApi(() => api.map(variable, dayIso), [variable, dayIso]);
@@ -24,9 +27,14 @@ export function Overview({ onOpenRegion }) {
     [map.data]
   );
   const unitLabel = v.daily === "sum" ? `${v.unit}${dayIso ? " / day" : " / day (mean)"}` : v.unit;
+  const rangeText = dayIso ? `${day} (IST)` : `${weekLabel} (IST, ${recent.length}-day mean)`;
 
   return (
     <div className="stack">
+      <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
+        Last {recent.length} complete days with observed weather: {weekLabel}. ERA5 reanalysis (the "actual") is published about 5 days
+        after real time, so the most recent days appear as forecasts in the region explorer, not here.
+      </p>
       <Async state={kpis} lines={[40, 70]}>
         {(d) => (
           <div className="grid-3">
@@ -38,7 +46,7 @@ export function Overview({ onOpenRegion }) {
                 unit="°C"
                 sub={
                   <>
-                    max {fmt(r.t_max)} °C · rain {fmt(r.rain_mm)} mm · sun {fmt(r.ghi_kwh_m2_day, 1)} kWh/m²/day ·
+                    max {fmt(r.t_max)} °C · rain {fmt(r.rain_mm)} mm in {recent.length} days · sun {fmt(r.ghi_kwh_m2_day, 1)} kWh/m²/day ·
                     demand {fmt(r.energy_met_mu, 0)} MU/day, shortage {fmt(r.shortage_mu, 1)} MU
                     <EraStatus status={r.status} />
                   </>
@@ -52,14 +60,14 @@ export function Overview({ onOpenRegion }) {
       <div className="grid-3">
         <Panel
           span={2}
-          title={`${v.label} by district`}
+          title={`${v.label} by district, ${rangeText}`}
           subtitle="Area-weighted from 0.25° ERA5 cells; temperature, humidity and wind weight sea cells down by their land share. Click a district to open it."
           actions={
             <>
               <Field>
                 <Select label="Variable" groups={varGroups(meta)} value={v.label} onChange={(l) => setVariable(varKey(meta, l))} />
               </Field>
-              <SegmentedControl label="Day (IST, Nov)" options={days} value={day} onChange={setDay} />
+              <SegmentedControl label="Day (IST)" options={days} value={day} onChange={setDay} />
             </>
           }
           table={
@@ -85,7 +93,7 @@ export function Overview({ onOpenRegion }) {
           </Async>
         </Panel>
 
-        <Panel title="Ranking" subtitle={`Top 12 districts, ${day === "Week" ? "whole week" : day + " Nov (IST)"}`}>
+        <Panel title="Ranking" subtitle={`Top 12 districts, ${rangeText}`}>
           <Async state={map}>
             {(d) => (
               <div className="stack">

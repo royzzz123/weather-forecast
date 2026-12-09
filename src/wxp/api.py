@@ -74,6 +74,9 @@ def meta():
         "states": config.STATES,
         "period": {"start": str(config.PERIOD_START), "end": str(config.PERIOD_END)},
         "days_ist": [str(d)[:10] for d in days.d],
+        # the default overview window: the last 7 complete IST days of ERA5 (which runs ~5 days behind)
+        "window": {"start": str(days.d.iloc[-7])[:10], "end": str(days.d.iloc[-1])[:10]} if len(days) >= 7 else
+                  {"start": str(days.d.iloc[0])[:10], "end": str(days.d.iloc[-1])[:10]},
         "runs": [str(r) for r in runs.run_time],
         "status": _records(status),
         "regions": _records(regions),
@@ -112,33 +115,49 @@ def geo():
     return _geo()
 
 
+def _window(start: str | None, end: str | None) -> tuple[str, str]:
+    """An IST date range; default = the last 7 complete IST days."""
+    if start and end:
+        return start, end
+    w = meta()["window"]
+    return w["start"], w["end"]
+
+
 @app.get("/api/map")
-def map_values(var: str = "t2m_c", day: str | None = None):
-    """Daily value per district for the choropleth (IST day)."""
+def map_values(var: str = "t2m_c", day: str | None = None, start: str | None = None, end: str | None = None):
+    """Value per district for the choropleth: one IST day, or the daily mean over a range of IST
+    days (default: the last 7 complete days). Rain is a daily total in both cases."""
     _var(var)
     agg = "sum" if VARS[var]["daily"] == "sum" else "avg"
-    where = "AND CAST(valid_time_ist AS DATE) = CAST(? AS DATE)" if day else ""
+    lo, hi = (day, day) if day else _window(start, end)
     df = _q(f"""SELECT region_id, region_name, state, {agg}({var}) AS value, min({var}) AS lo, max({var}) AS hi,
+                       count(DISTINCT CAST(valid_time_ist AS DATE)) AS n_days,
                        any_value(confidence) AS confidence, CASE WHEN bool_or(status='preliminary') THEN 'preliminary' ELSE 'final' END AS status
-                FROM gold.region_actual_hourly WHERE region_type = 'district' {where}
-                GROUP BY ALL ORDER BY value DESC""", [day] if day else [])
-    if not day:  # whole period: daily mean of the daily aggregate
-        df["value"] = df["value"] / 7 if agg == "sum" else df["value"]
-    return {"var": var, "day": day, "rows": _records(df)}
+                FROM gold.region_actual_hourly
+                WHERE region_type = 'district' AND CAST(valid_time_ist AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+                GROUP BY ALL ORDER BY value DESC""", [lo, hi])
+    if agg == "sum":  # daily total, averaged over the days in the range
+        df["value"] = df["value"] / df["n_days"]
+        df = df.sort_values("value", ascending=False)
+    return {"var": var, "day": day, "start": lo, "end": hi, "rows": _records(df)}
 
 
 @app.get("/api/kpis")
-def kpis():
+def kpis(start: str | None = None, end: str | None = None):
+    """State figures over an IST date range (default: the last 7 complete days)."""
+    lo, hi = _window(start, end)
     df = _q("""SELECT region_name AS state,
                       avg(t2m_c) AS t_mean, max(t2m_c) AS t_max, sum(precip_mm) AS rain_mm,
-                      sum(ghi_wm2) / 1000 / 7 AS ghi_kwh_m2_day, avg(ws100_ms) AS ws100,
+                      sum(ghi_wm2) / 1000 / count(DISTINCT CAST(valid_time_ist AS DATE)) AS ghi_kwh_m2_day, avg(ws100_ms) AS ws100,
                       CASE WHEN bool_or(status='preliminary') THEN 'preliminary' ELSE 'final' END AS status
-               FROM gold.region_actual_hourly WHERE region_type = 'state' GROUP BY 1 ORDER BY 1""")
+               FROM gold.region_actual_hourly
+               WHERE region_type = 'state' AND CAST(valid_time_ist AS DATE) BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+               GROUP BY 1 ORDER BY 1""", [lo, hi])
     psp = _q("""SELECT state, avg(energy_met_mu) AS energy_met_mu, max(max_demand_met_mw) AS peak_mw,
                        sum(energy_shortage_mu) AS shortage_mu
                 FROM silver.psp_state_daily
-                WHERE report_date BETWEEN ? AND ? GROUP BY 1""", [str(config.PERIOD_START), str(config.PERIOD_END)])
-    return {"rows": _records(df.merge(psp, on="state", how="left"))}
+                WHERE report_date BETWEEN ? AND ? GROUP BY 1""", [lo, hi])
+    return {"start": lo, "end": hi, "rows": _records(df.merge(psp, on="state", how="left"))}
 
 
 POP_WEIGHTED = {"t2m_c", "d2m_c", "rh2m_pct"}
@@ -172,7 +191,7 @@ def series(region_id: str, var: str = "t2m_c", as_of: str | None = None, model: 
 @app.get("/api/verification")
 def verification(var: str = "t2m_c"):
     _var(var)
-    df = _q("""SELECT region_name, lead_day, n, bias, mae, rmse FROM gold.forecast_verification
+    df = _q("""SELECT region_name, lead_day, n, bias, mae, rmse, tol, pct_within FROM gold.forecast_verification
                WHERE region_id LIKE 'S:%' AND variable = ? ORDER BY region_name, lead_day""", [var])
     return {"var": var, "rows": _records(df)}
 

@@ -2,7 +2,7 @@
 import { BarChart } from "../charts/BarChart.jsx";
 import { LineChart } from "../charts/LineChart.jsx";
 import { DataTable, fmt, fmtInt } from "../charts/parts.jsx";
-import { Async, Panel } from "../components/ui.jsx";
+import { Async, KpiTile, Panel } from "../components/ui.jsx";
 import { EmptyState, Notice } from "../ds/index.js";
 import { api, useApi } from "../api/client.js";
 
@@ -25,7 +25,7 @@ const NAMES_V2 = {
   gbm_causal_capaware: "daily system + cap classifier",
   gbm_causal_block: "+ 15-min system forecast",
   gbm_causal_block_nowx: "15-min system forecast, no weather",
-  gbm_causal_block_capaware_nowx: "15-min system (no weather) + cap classifier",
+  gbm_causal_block_capaware_nowx: "No-weather system + cap",
   gbm_causal_block_capaware: "15-min system + cap classifier",
   gbm_causal_oracle: "Actual daily system (bound)",
   gbm_causal_block_oracle: "Actual 15-min net demand (bound)",
@@ -57,9 +57,33 @@ function V2Panel() {
         const full = d.rows.filter((r) => r.history.startsWith("full"));
         const short = d.rows.filter((r) => r.history.startsWith("5 months"));
         const bars = year.length ? year : full;
+        const naive = bars.find((r) => r.model === "naive_d1");
         const ref = full.find((r) => r.model === "gbm_calendar");
         const best = bars.filter((r) => !r.model.includes("oracle") && !r.model.startsWith("naive"))[0];
         return (
+          <div className="stack">
+          {best && (
+            <div className="grid-3">
+              <KpiTile
+                label="Price forecast accuracy (best model)"
+                value={fmt(100 - best.daily_wape_pct, 1)}
+                unit="%"
+                sub={`100 − daily WAPE over ${fmt(best.n_days, 0)} test days; yesterday's price: ${fmt(100 - naive?.daily_wape_pct, 1)}%`}
+              />
+              <KpiTile
+                label="Blocks within ±50 paise/kWh"
+                value={fmt(best.hit50_pct, 1)}
+                unit="%"
+                sub={`of all 15-minute blocks; yesterday's price: ${fmt(naive?.hit50_pct, 1)}%`}
+              />
+              <KpiTile
+                label="Typical error"
+                value={fmt(best.mae_paise_kwh, 1)}
+                unit="paise/kWh"
+                sub={`mean absolute error (95% interval ${fmt(best.mae_ci_lo, 1)}–${fmt(best.mae_ci_hi, 1)}); yesterday's price: ${fmt(naive?.mae_paise_kwh, 1)}`}
+              />
+            </div>
+          )}
           <Panel
             title="v2: trained on three years (Oct 2023 on)"
             subtitle={`Forecast at 10:00 IST the day before, refit weekly. Bars: ${year.length ? "a full year of test days (364), where intervals are tight enough to separate models" : "v1's 42 test days"}. The table adds v1's 42 days, a 95% interval (day-block bootstrap) and whether each model differs from the calendar model beyond noise (Diebold-Mariano on daily errors, Holm-adjusted).`}
@@ -91,6 +115,7 @@ function V2Panel() {
               </p>
             )}
           </Panel>
+          </div>
         );
       }}
     </Async>

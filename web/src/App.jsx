@@ -100,7 +100,7 @@ export default function App() {
                 <div className="page-head">
                   <h1>{page.label}</h1>
                   <p className="muted">
-                    {m.states.join(", ")} · {dayLabel(m.period.start)} to {dayLabel(m.period.end)} 2026 · {m.regions.length} regions, hourly
+                    {m.states.join(", ")} · data {dayLabel(m.days_ist[0])} to {dayLabel(m.days_ist.at(-1))} {m.days_ist.at(-1).slice(0, 4)} · {m.regions.length} regions, hourly
                   </p>
                 </div>
                 {route === "#/overview" && <Overview onOpenRegion={openRegion} />}

@@ -305,6 +305,12 @@ def _agg_exprs(src: str) -> str:
     return ",\n  ".join(parts)
 
 
+# "Accurate" for the percentage-of-hours score: a forecast within this distance of ERA5.
+# Percentage error is meaningless for temperature (0 C) or rain (0 mm), so the score is a hit
+# rate within a tolerance a user would call "right", per variable.
+HIT_TOL = {"t2m_c": 2.0, "d2m_c": 2.0, "rh2m_pct": 10.0, "ws10_ms": 2.0, "ws100_ms": 2.0, "precip_mm": 1.0,
+           "cloud_pct": 25.0, "ghi_wm2": 100.0}
+
 RH_FROM_T_TD = ("least(100, 100 * exp(17.625 * d2m_c / (243.04 + d2m_c) - 17.625 * t2m_c / (243.04 + t2m_c)))"
                 " AS rh2m_pct")
 RH_POP = ("least(100, 100 * exp(17.625 * d2m_c_pop / (243.04 + d2m_c_pop) - 17.625 * t2m_c_pop / (243.04 + t2m_c_pop)))"
@@ -358,15 +364,19 @@ def build_gold() -> dict:
            WHERE available_at <= ts
            QUALIFY row_number() OVER (PARTITION BY region_id, model, valid_time_utc ORDER BY run_time DESC) = 1"""
     )
+    # one model (ECMWF 28 km, the one every region has), so states compare like for like
     unp = " UNION ALL ".join(
-        f"SELECT f.region_id, f.region_name, '{v}' AS variable, f.lead_h, f.{v} AS fc, a.{v} AS ac FROM gold.region_forecast_hourly f "
-        f"JOIN gold.region_actual_hourly a ON a.region_id=f.region_id AND a.valid_time_utc=f.valid_time_utc"
+        f"SELECT f.region_id, f.region_name, '{v}' AS variable, f.lead_h, f.{v} AS fc, a.{v} AS ac, {HIT_TOL[v]} AS tol "
+        f"FROM gold.region_forecast_hourly f "
+        f"JOIN gold.region_actual_hourly a ON a.region_id=f.region_id AND a.valid_time_utc=f.valid_time_utc "
+        f"WHERE f.model = '{config.FORECAST_MODEL}'"
         for v in V
     )
     con.execute(
         f"""CREATE OR REPLACE TABLE gold.forecast_verification AS
         SELECT region_id, region_name, variable, (lead_h - 1) // 24 + 1 AS lead_day, count(*) AS n,
-          avg(fc - ac) AS bias, avg(abs(fc - ac)) AS mae, sqrt(avg((fc - ac) ^ 2)) AS rmse
+          avg(fc - ac) AS bias, avg(abs(fc - ac)) AS mae, sqrt(avg((fc - ac) ^ 2)) AS rmse,
+          any_value(tol) AS tol, 100 * avg(CASE WHEN abs(fc - ac) <= tol THEN 1 ELSE 0 END) AS pct_within
         FROM ({unp}) WHERE fc IS NOT NULL AND ac IS NOT NULL AND lead_h > 0
         GROUP BY ALL"""
     )

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { LineChart } from "../charts/LineChart.jsx";
 import { DataTable, fmt } from "../charts/parts.jsx";
-import { Async, Field, Panel } from "../components/ui.jsx";
+import { Async, Field, KpiTile, Panel } from "../components/ui.jsx";
 import { Notice, Select } from "../ds/index.js";
 import { api, useApi } from "../api/client.js";
 import { useMeta, varGroups, varKey } from "../lib/meta.jsx";
@@ -26,6 +26,26 @@ export function SkillView() {
 
   return (
     <div className="stack">
+      <Async state={ver} lines={[40]}>
+        {(d) => {
+          const day1 = d.rows.filter((r) => r.lead_day === 1);
+          const day3 = Object.fromEntries(d.rows.filter((r) => r.lead_day === 3).map((r) => [r.region_name, r]));
+          if (!day1.length) return null;
+          return (
+            <div className="grid-3">
+              {day1.map((r) => (
+                <KpiTile
+                  key={r.region_name}
+                  label={`${r.region_name} · ${v.label.toLowerCase()} forecast, 1 day ahead`}
+                  value={fmt(r.pct_within, 0)}
+                  unit="%"
+                  sub={`of hours within ±${r.tol} ${v.unit} of what happened (ERA5); 3 days ahead: ${fmt(day3[r.region_name]?.pct_within, 0)}%`}
+                />
+              ))}
+            </div>
+          );
+        }}
+      </Async>
       <StationsPanel />
       <Notice kind="warn" title="What the panels below measure.">
         Forecast against ERA5, not against weather stations. It shows how well the forecast matched the reanalysis, and how
@@ -51,6 +71,7 @@ export function SkillView() {
                     { key: "mae", label: `MAE ${v.unit}`, num: true, render: (r) => fmt(r.mae, 2) },
                     { key: "bias", label: `Bias ${v.unit}`, num: true, render: (r) => fmt(r.bias, 2) },
                     { key: "rmse", label: `RMSE ${v.unit}`, num: true, render: (r) => fmt(r.rmse, 2) },
+                    { key: "pct_within", label: "Within tolerance %", num: true, render: (r) => `${fmt(r.pct_within, 0)} (±${r.tol})` },
                   ]}
                   rows={d.rows}
                 />

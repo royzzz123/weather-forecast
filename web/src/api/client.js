@@ -10,7 +10,7 @@ async function get(path) {
 export const api = {
   meta: () => get("/api/meta"),
   geo: () => get("/api/geo"),
-  map: (variable, day) => get(`/api/map?var=${variable}${day ? `&day=${day}` : ""}`),
+  map: (variable, day) => get(`/api/map?var=${variable}${day ? `&day=${day}` : ""}`), // no day: last 7 complete days
   kpis: () => get("/api/kpis"),
   series: (regionId, variable, asOf, model = "ecmwf_ifs025", weighting = "area") =>
     get(`/api/series?region_id=${encodeURIComponent(regionId)}&var=${variable}&model=${model}&weighting=${weighting}${asOf ? `&as_of=${encodeURIComponent(asOf)}` : ""}`),

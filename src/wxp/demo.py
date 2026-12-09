@@ -88,6 +88,16 @@ def _day(con, day: str, region: str = "D:" ) -> list:
 
 
 def run() -> dict:
+    """Runs in a sandbox and puts the real data paths back afterwards, so it can be chained with
+    other steps in one process (wxp reproduce)."""
+    saved = (config.DATA, config.BRONZE, config.WAREHOUSE, config.GOLD_EXPORT)
+    try:
+        return _run()
+    finally:
+        config.DATA, config.BRONZE, config.WAREHOUSE, config.GOLD_EXPORT = saved
+
+
+def _run() -> dict:
     _sandbox()
     log: dict = {}
 

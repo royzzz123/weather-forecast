@@ -36,6 +36,11 @@ def main(argv=None) -> None:
     ev = sub.add_parser("eval-agent", help="graded questions for the chat agent -> gold.agent_eval")
     ev.add_argument("ids", nargs="*")
     sub.add_parser("mcp2", help="MCP v2: 3-year hierarchical model, ablations with CIs -> gold.mcp_v2_*")
+    sub.add_parser("fetch-history", help="download whatever the price research needs that is not on this machine (public sites)")
+    rp = sub.add_parser("reproduce", help="recreate the published numbers and check them -> docs/REPRODUCED.md")
+    rp.add_argument("--level", choices=["core", "prices", "full"], default="core")
+    rp.add_argument("--record", action="store_true", help="reference run: store results as docs/expected_results.json")
+    rp.add_argument("--check-only", action="store_true", help="only compare what is already in the warehouse")
     tm = sub.add_parser("train-mcp", help="refresh inputs, train the production price model, upload to S3 (the weekly AWS trainer runs it)")
     tm.add_argument("--no-upload", action="store_true")
     fm = sub.add_parser("forecast-mcp", help="forecast one delivery day with the saved model -> gold.mcp_live_forecast")
@@ -104,6 +109,12 @@ def main(argv=None) -> None:
     elif args.cmd == "mcp2":
         from . import mcp_daily
         out = {k: v.round(3).to_dict("records") for k, v in mcp_daily.run().items()}
+    elif args.cmd == "fetch-history":
+        from . import reproduce
+        out = reproduce.fetch_history()
+    elif args.cmd == "reproduce":
+        from . import reproduce
+        out = reproduce.reproduce(args.level, record=args.record, skip_run=args.check_only)
     elif args.cmd == "train-mcp":
         from . import mcp_daily
         out = {"inputs": mcp_daily.refresh_inputs(), "model": mcp_daily.train_production()}

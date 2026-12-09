@@ -211,7 +211,12 @@ def stage1_frame() -> pd.DataFrame:
     return df
 
 
+_NO_WEATHER = False  # ablation switch: run every stage as if no forecast weather existed
+
+
 def _has_lagged() -> bool:
+    if _NO_WEATHER:
+        return False
     con = lake.connect(read_only=True)
     try:
         return con.execute("SELECT count(*) FROM silver.forecast_lagged").fetchone()[0] > 0
@@ -648,8 +653,48 @@ def backtest(test_days: int = 42, refit_every: int = 7, train_days: int | None =
     return p
 
 
-# ------------------------------------------------------------------ production: weekly trainer instance, daily forecast on the host
 PROD_MODEL = "gbm_causal_block_capaware"  # best deployable over the full-year test (section 1h)
+YEAR_MODELS = ["naive_d1", "gbm_calendar", "gbm_calendar_capaware", "gbm_weather", "gbm_weather_capaware",
+               "gbm_causal_block_capaware", "gbm_causal_block_oracle"]
+
+
+def run_year(last: str = "2026-12-07", days: int = 364) -> pd.DataFrame:
+    """The headline robustness test: 364 test days, weekly refits, with weather; plus the same
+    15-minute system model with no weather at all (the ablation). Writes the one-year rows of
+    gold.mcp_v2_metrics and the day view (forecast vs actual with a 90 % range)."""
+    global _NO_WEATHER
+    _CACHE.clear()
+    wx = backtest(days, last=last, models=[m for m in YEAR_MODELS if m.startswith("gbm")])
+    try:
+        _NO_WEATHER = True
+        _CACHE.clear()
+        nw = backtest(days, last=last, models=["gbm_causal_block", "gbm_causal_block_capaware"])
+    finally:
+        _NO_WEATHER = False
+        _CACHE.clear()
+    nw = nw[["date", "block", "gbm_causal_block", "gbm_causal_block_capaware"]].rename(
+        columns={"gbm_causal_block": "gbm_causal_block_nowx", "gbm_causal_block_capaware": "gbm_causal_block_capaware_nowx"})
+    q = wx.merge(nw, on=["date", "block"])
+    ms = YEAR_MODELS + ["gbm_causal_block_nowx", "gbm_causal_block_capaware_nowx"]
+    res = score(q, ms).assign(history=f"one year ({q.date.min():%-d %b %Y} - {q.date.max():%-d %b %Y})")
+    view = day_view(q, PROD_MODEL)
+    con = lake.connect()
+    con.execute("CREATE SCHEMA IF NOT EXISTS gold")
+    try:
+        old = con.execute("SELECT * FROM gold.mcp_v2_metrics WHERE NOT history LIKE 'one year%'").df()
+        res_all = pd.concat([old, res], ignore_index=True)
+    except Exception:
+        res_all = res
+    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_metrics AS SELECT * FROM res_all")
+    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_day_view AS SELECT * FROM view")
+    config.GOLD_EXPORT.mkdir(parents=True, exist_ok=True)
+    for t in ("mcp_v2_metrics", "mcp_v2_day_view"):
+        con.execute(f"COPY gold.{t} TO '{config.GOLD_EXPORT / (t + '.parquet')}' (FORMAT parquet)")
+    con.close()
+    return res
+
+
+# ------------------------------------------------------------------ production: weekly trainer instance, daily forecast on the host
 MODEL_DIR = config.DATA / "models"
 ARTIFACT = MODEL_DIR / "mcp_v2.joblib"
 ARTIFACT_META = MODEL_DIR / "mcp_v2.json"

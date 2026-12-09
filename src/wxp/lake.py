@@ -59,11 +59,15 @@ def land(source: str, key: str, data: bytes, ext: str, meta: dict) -> Path:
     return path
 
 
-def manifest() -> list[dict]:
+def manifest(include_missing: bool = False) -> list[dict]:
+    """Every landed file. Entries whose file is not on this machine (a repository checkout ships
+    a subset; `wxp fetch-history` restores the rest) are skipped, so readers never trip on them
+    and downloaders fetch them again."""
     mp = manifest_path()
     if not mp.exists():
         return []
-    return [json.loads(l) for l in mp.read_text().splitlines() if l.strip()]
+    rows = [json.loads(l) for l in mp.read_text().splitlines() if l.strip()]
+    return rows if include_missing else [m for m in rows if (config.BRONZE / m["path"]).exists()]
 
 
 def connect(read_only: bool = False, wait_s: float = 120) -> duckdb.DuckDBPyConnection:

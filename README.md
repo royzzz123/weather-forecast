@@ -94,11 +94,15 @@ aws secretsmanager get-secret-value --region ap-south-1 --secret-id wxp/dashboar
 - alerts: any job exiting non-zero (including a stale source found by `health`) and a failed backup publish to SNS
   `wxp-alerts`; a $30/month budget alerts there too. Subscribe once:
   `aws sns subscribe --region ap-south-1 --topic-arn arn:aws:sns:ap-south-1:970061059570:wxp-alerts --protocol email --notification-endpoint <you>`
-- price model: trained weekly **on the Mac** (`deploy/mac/install.sh` installs a LaunchAgent, Sundays 10:00;
-  `wxp train-mcp` refreshes inputs, trains in stages, uploads `models/mcp_v2.joblib` to S3). The host pulls it at
-  03:30 UTC and `mcp_forecast` stores tomorrow's 96-block forecast at 04:00 UTC (09:30 IST, before the 10:00 IST
-  decision); the dashboard shows it live and fills in the actual once IEX publishes. `health` alerts if the model
-  is more than 15 days old
+- price model: retrained **every Sunday 02:00 UTC by a temporary AWS instance**. EventBridge Scheduler
+  (`wxp-weekly-train`) launches the launch template `wxp-trainer`: a spot m7i-flex.large (8 GB; the only
+  free-plan type with enough memory) that installs the app from this repo with the host image's exact package
+  versions (`deploy/aws/trainer-constraints.txt`), syncs the training lake `s3://.../train-lake`, refreshes inputs,
+  trains (`wxp train-mcp`), uploads `models/mcp_v2.joblib`, saves the lake back and terminates itself (hard cap
+  60 min; a failure alerts). Script: `deploy/aws/trainer-user-data.sh`. The host pulls the model at 03:30 UTC and
+  `mcp_forecast` stores tomorrow's 96-block forecast at 04:00 UTC (09:30 IST, before the 10:00 IST decision); the
+  dashboard fills in the actual once IEX publishes. `health` alerts if the model is more than 15 days old.
+  Nothing depends on a laptop being on (`deploy/mac/` remains as an optional manual alternative)
 - code-only image when PyPI is unreachable: `deploy/Dockerfile.code` (last image + new source)
 - host config (logins, job wrapper, cron) is `deploy/ec2/host-config.sh`, kept in S3 and re-applied idempotently
 - secrets: `wxp/zai_api_key`, `wxp/dashboard`, `wxp/dashboard_reviewer`; no SSH: manage with AWS Systems Manager

@@ -648,7 +648,7 @@ def backtest(test_days: int = 42, refit_every: int = 7, train_days: int | None =
     return p
 
 
-# ------------------------------------------------------------------ production: train on the Mac, predict on the host
+# ------------------------------------------------------------------ production: weekly trainer instance, daily forecast on the host
 PROD_MODEL = "gbm_causal_block_capaware"  # best deployable over the full-year test (section 1h)
 MODEL_DIR = config.DATA / "models"
 ARTIFACT = MODEL_DIR / "mcp_v2.joblib"
@@ -716,7 +716,7 @@ def train_production(refit_days: int = 28, calib_days: int = 28) -> dict:
 
 def refresh_inputs(days: int = 21) -> dict:
     """Bring prices, Grid-India data and lag-2 weather up to date (cheap, idempotent): run before
-    training on the Mac and before each live forecast on the host."""
+    each weekly training and before each live forecast on the host."""
     from datetime import date, timedelta
 
     from . import acquire, psp

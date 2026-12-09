@@ -36,7 +36,7 @@ def main(argv=None) -> None:
     ev = sub.add_parser("eval-agent", help="graded questions for the chat agent -> gold.agent_eval")
     ev.add_argument("ids", nargs="*")
     sub.add_parser("mcp2", help="MCP v2: 3-year hierarchical model, ablations with CIs -> gold.mcp_v2_*")
-    tm = sub.add_parser("train-mcp", help="refresh inputs, train the production price model (run on the Mac), upload to S3")
+    tm = sub.add_parser("train-mcp", help="refresh inputs, train the production price model, upload to S3 (the weekly AWS trainer runs it)")
     tm.add_argument("--no-upload", action="store_true")
     fm = sub.add_parser("forecast-mcp", help="forecast one delivery day with the saved model -> gold.mcp_live_forecast")
     fm.add_argument("day", nargs="?")

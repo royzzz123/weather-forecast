@@ -26,9 +26,9 @@ Cadence (UTC) is set by when each source actually publishes:
                                      correction (MOS), MCP backtest
   health         0 */6 * * *         freshness checks; fails (and alerts) if any
                                      source is late beyond its normal lag
-  mcp_forecast   0 4 * * *           price forecast for tomorrow with the model trained
-                                     on the Mac (S3 models/mcp_v2.joblib), at 09:30 IST,
-                                     before the 10:00 IST decision
+  mcp_forecast   0 4 * * *           price forecast for tomorrow with the model from the
+                                     weekly AWS trainer (S3 models/mcp_v2.joblib), at
+                                     09:30 IST, before the 10:00 IST decision
   iex_dam        45 8,10 * * *       DAM for D+1 clears ~13:00 IST (07:30 UTC);
                                      re-pulls last 3 days to catch revisions
   era5_daily     0 3 * * *           ERA5T runs ~5-6 days behind; pull any day in
@@ -122,7 +122,7 @@ def job_mcp_forecast() -> dict:
     from . import mcp_daily
 
     if not mcp_daily.ARTIFACT.exists():
-        raise RuntimeError("no trained price model on this host yet (run `wxp train-mcp` on the Mac)")
+        raise RuntimeError("no trained price model on this host yet (weekly trainer: deploy/aws/trainer-user-data.sh)")
     inputs = mcp_daily.refresh_inputs(days=12)
     f = mcp_daily.predict_live()
     return {"day": str(f.date.iloc[0].date()), "version": f.version.iloc[0], "trained_through": f.trained_through.iloc[0],
@@ -168,13 +168,13 @@ def job_health() -> dict:
     except Exception:
         recent = []
     con.close()
-    from . import mcp_daily  # price model trained on the Mac: alert if it has not been refreshed
+    from . import mcp_daily  # price model from the weekly AWS trainer: alert if it has not been refreshed
     if mcp_daily.ARTIFACT_META.exists():
         meta = json.loads(mcp_daily.ARTIFACT_META.read_text())
         age = (now - pd_ts(meta["trained_at"])).total_seconds() / 3600
-        checks["price model (trained on the Mac)"] = {"latest": meta["trained_at"], "age_h": round(age, 1), "max_h": 24 * 15}
+        checks["price model (weekly training)"] = {"latest": meta["trained_at"], "age_h": round(age, 1), "max_h": 24 * 15}
         if age > 24 * 15:
-            late.append("price model (trained on the Mac)")
+            late.append("price model (weekly training)")
     out = {"checks": checks, "late": late, "failed_jobs_24h": [list(map(str, r)) for r in recent]}
     if late:
         raise StaleData(f"late: {', '.join(late)}", out)

@@ -60,7 +60,7 @@ SHELL=/bin/bash
 0 4 2 * *       root /opt/wxp/job.sh era5_finalize
 0 5 * * 0       root /opt/wxp/job.sh weekly_refresh
 40 */6 * * *    root /opt/wxp/job.sh health
-# price model: trained weekly on the Mac (wxp train-mcp), pulled here; forecast for tomorrow at 09:30 IST
+# price model: trained weekly by a temporary instance (launch template wxp-trainer), pulled here; forecast at 09:30 IST
 30 3 * * *      root mkdir -p /opt/wxp/data/models && aws s3 cp s3://$BUCKET/models/mcp_v2.joblib /opt/wxp/data/models/mcp_v2.joblib --only-show-errors && aws s3 cp s3://$BUCKET/models/mcp_v2.json /opt/wxp/data/models/mcp_v2.json --only-show-errors
 0 4 * * *       root /opt/wxp/job.sh mcp_forecast
 30 23 * * *     root aws s3 sync /opt/wxp/data s3://$BUCKET/data --exclude 'demo/*' --exclude '.locks/*' --only-show-errors >> /var/log/wxp-backup.log 2>&1 || aws sns publish --region $REGION --topic-arn $TOPIC --subject "wxp: S3 backup failed" --message "see /var/log/wxp-backup.log" > /dev/null

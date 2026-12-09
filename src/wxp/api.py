@@ -260,7 +260,7 @@ def _live_dates() -> list[str]:
 def mcp_day(date: str | None = None):
     """One delivery day: forecast vs actual MCP per 15-minute block with its 90 % range, the
     day's accuracy (100 - WAPE, once every actual is in) and how often the range held. Live
-    forecasts (made each morning by the host with the model trained on the Mac) take
+    forecasts (made each morning by the host with the weekly-trained model) take
     precedence over backtest days; the actual fills in when IEX publishes it."""
     src = _day_view_src()
     back = [str(d)[:10] for d in _q(f"SELECT DISTINCT date FROM {src} ORDER BY 1").date] if src else []

@@ -91,8 +91,8 @@ export function DayForecastPanel() {
               Day accuracy = 100 − total absolute error ÷ total actual price for the day.
               {d.range_hit_day_pct != null && ` The 90% range held for ${d.range_hit_day_pct.toFixed(0)}% of this day's blocks.`}
               {d.range_hit_all_pct != null && ` Over the backtest year it held for ${d.range_hit_all_pct.toFixed(0)}% of blocks (it aims for 90%).`}{" "}
-              Model: 15-minute system forecast from weather + price-cap classifier; trained weekly on a Mac, run here each
-              morning at 09:30 IST.
+              Model: 15-minute system forecast from weather + price-cap classifier; retrained every Sunday on a temporary AWS
+              machine, run here each morning at 09:30 IST.
             </p>
           </Panel>
         );

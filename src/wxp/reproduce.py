@@ -66,6 +66,8 @@ METRICS = [
         WHERE history LIKE 'one year%' AND model = 'naive_d1'""", "paise/kWh", 0.05),
     ("full", "One year: best model accuracy (100 - daily WAPE)", """SELECT 100 - daily_wape_pct FROM gold.mcp_v2_metrics
         WHERE history LIKE 'one year%' AND model = 'gbm_causal_block_capaware'""", "%", 0.3),
+    ("full", "One year: system forecast vs calendar (both + cap), DM p-value", """SELECT dm_vs_ref_p FROM gold.mcp_v2_pairwise
+        WHERE question LIKE 'system forecast%'""", "p", 0.01),
     ("full", "One year: 90% range held", """SELECT 100 * avg(CASE WHEN mcp BETWEEN lo - 1e-6 AND hi + 1e-6 THEN 1 ELSE 0 END)
         FROM gold.mcp_v2_day_view""", "% of blocks", 1.0),
 ]

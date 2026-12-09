@@ -1,0 +1,21 @@
+{
+ "Gold rows: region actual hourly": 9240.0,
+ "Goa: next-day temperature within ±2 °C": 95.8333,
+ "Kerala: next-day temperature MAE": 1.1405,
+ "Idukki: height correction (mean)": -1.2312,
+ "Kerala: population- minus area-weighted temperature": 1.3162,
+ "Station correction (MOS), unseen period": 0.9798,
+ "GraphCast at airports, all leads": 1.2116,
+ "v1 (5 months): prices + calendar": 58.2744,
+ "v2, 42 days: prices + calendar, 3 years": 50.9301,
+ "v2, 42 days: same model, 5 months": 66.5135,
+ "v2, 42 days: 15-min system forecast": 49.7568,
+ "Stage 1, 42 days: 15-min net demand MAE": 6164.1446,
+ "One year: best model (15-min system + cap classifier)": 50.0151,
+ "One year: prices + calendar + cap classifier": 51.266,
+ "One year: prices + calendar": 53.8154,
+ "One year: repeat yesterday": 63.6038,
+ "One year: best model accuracy (100 - daily WAPE)": 88.5596,
+ "One year: 90% range held": 85.8755,
+ "One year: system forecast vs calendar (both + cap), DM p-value": 0.0103
+}

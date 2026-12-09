@@ -677,6 +677,13 @@ def run_year(last: str = "2026-12-07", days: int = 364) -> pd.DataFrame:
     q = wx.merge(nw, on=["date", "block"])
     ms = YEAR_MODELS + ["gbm_causal_block_nowx", "gbm_causal_block_capaware_nowx"]
     res = score(q, ms).assign(history=f"one year ({q.date.min():%-d %b %Y} - {q.date.max():%-d %b %Y})")
+    # the two questions that matter, each its own test: does the weather-driven system forecast
+    # add to the cap classifier, and does it need the weather?
+    pair = pd.concat([
+        score(q, ["gbm_calendar_capaware", PROD_MODEL], ref="gbm_calendar_capaware").assign(question="system forecast vs calendar, both with cap classifier"),
+        score(q, ["gbm_causal_block_capaware_nowx", PROD_MODEL], ref="gbm_causal_block_capaware_nowx").assign(question="with vs without weather"),
+    ])
+    pair = pair[pair.model == PROD_MODEL][["question", "model", "mae_paise_kwh", "dm_vs_ref_t", "dm_vs_ref_p"]]
     view = day_view(q, PROD_MODEL)
     con = lake.connect()
     con.execute("CREATE SCHEMA IF NOT EXISTS gold")
@@ -687,8 +694,11 @@ def run_year(last: str = "2026-12-07", days: int = 364) -> pd.DataFrame:
         res_all = res
     con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_metrics AS SELECT * FROM res_all")
     con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_day_view AS SELECT * FROM view")
+    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_pairwise AS SELECT * FROM pair")
+    preds = q[["date", "block", "mcp", *ms]]
+    con.execute("CREATE OR REPLACE TABLE gold.mcp_v2_year_predictions AS SELECT * FROM preds")
     config.GOLD_EXPORT.mkdir(parents=True, exist_ok=True)
-    for t in ("mcp_v2_metrics", "mcp_v2_day_view"):
+    for t in ("mcp_v2_metrics", "mcp_v2_day_view", "mcp_v2_pairwise"):
         con.execute(f"COPY gold.{t} TO '{config.GOLD_EXPORT / (t + '.parquet')}' (FORMAT parquet)")
     con.close()
     return res

@@ -4,6 +4,7 @@ Hourly weather (reanalysis + archived forecast runs) for every district and stat
 
 - Design and trade-offs: [`docs/DESIGN.md`](docs/DESIGN.md)
 - Example analytical results: [`docs/RESULTS.md`](docs/RESULTS.md)
+- **Recreate every number on your machine, with a PASS/FAIL check: [`REPRODUCE.md`](REPRODUCE.md)**
 - Rerun / failure / late-run / correction demo output: [`docs/DEMO_OUTPUT.json`](docs/DEMO_OUTPUT.json)
 - Grid-to-district method, one page for external review: `docs/Grid_to_District_Problem_Statement.pdf`
 - Architecture diagrams: `docs/wxp_Architecture.pdf`; plain-language guide: `docs/wxp_How_It_Works.pdf`; end-to-end explainer (data source to forecast): `docs/wxp_Data_to_Forecast_Explainer.pdf`

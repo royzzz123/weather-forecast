@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { DayPriceChart, blockLabel } from "../charts/DayPriceChart.jsx";
 import { DataTable, fmtInt } from "../charts/parts.jsx";
 import { Async, Panel } from "../components/ui.jsx";
-import { Button, Select } from "../ds/index.js";
+import { Badge, Button, Select } from "../ds/index.js";
 import { api, useApi } from "../api/client.js";
 import { dayLabel } from "../lib/meta.jsx";
 import "./day-forecast.css";
@@ -35,7 +35,7 @@ export function DayForecastPanel() {
         const sel = d.rows.find((r) => r.block === block) || d.rows[0];
         return (
           <Panel
-            title={`Day-ahead price forecast · ${longDay(d.date)}`}
+            title={`Day-ahead price forecast · ${longDay(d.date)}${d.live ? " · live" : ""}`}
             subtitle="IEX day-ahead market, all-India. Made at 10:00 IST the day before, for all 96 blocks. The shaded band is the forecast's 90% range, set from its own errors over the previous 28 days."
             actions={
               <div className="dayfc-nav">
@@ -57,8 +57,16 @@ export function DayForecastPanel() {
             }
           >
             <div className="dayfc-top">
+              {d.live ? (
+                <Badge>Live: made {d.made_at?.slice(0, 16).replace("T", " ")} UTC, model trained to {d.trained_through}</Badge>
+              ) : (
+                <Badge>Backtest day: model trained only on earlier weeks</Badge>
+              )}
+              <span className="dayfc-spacer" />
               <span className="dayfc-acc-label">Day accuracy</span>
-              <span className="dayfc-acc">{d.accuracy_pct.toFixed(1)}%</span>
+              <span className="dayfc-acc">
+                {d.accuracy_pct == null ? `awaiting actual (${d.actual_blocks}/96)` : `${d.accuracy_pct.toFixed(1)}%`}
+              </span>
             </div>
             <div className="dayfc-readout" aria-live="polite">
               <div>
@@ -80,10 +88,11 @@ export function DayForecastPanel() {
             </div>
             <DayPriceChart rows={d.rows} selected={sel.block} onSelect={setBlock} />
             <p className="muted dayfc-foot">
-              Day accuracy = 100 − total absolute error ÷ total actual price for the day. The 90% range held for{" "}
-              {d.range_hit_day_pct.toFixed(0)}% of this day's blocks and {d.range_hit_all_pct.toFixed(0)}% of all{" "}
-              {d.dates.length} days (it aims for 90%). Model: 15-minute system forecast from weather + price-cap classifier,
-              trained on data before each week only.
+              Day accuracy = 100 − total absolute error ÷ total actual price for the day.
+              {d.range_hit_day_pct != null && ` The 90% range held for ${d.range_hit_day_pct.toFixed(0)}% of this day's blocks`}
+              {d.range_hit_all_pct != null && ` and ${d.range_hit_all_pct.toFixed(0)}% of blocks over the backtest year (it aims for 90%).`}{" "}
+              Model: 15-minute system forecast from weather + price-cap classifier; trained weekly on a Mac, run here each
+              morning at 09:30 IST.
             </p>
           </Panel>
         );

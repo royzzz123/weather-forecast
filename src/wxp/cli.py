@@ -36,6 +36,10 @@ def main(argv=None) -> None:
     ev = sub.add_parser("eval-agent", help="graded questions for the chat agent -> gold.agent_eval")
     ev.add_argument("ids", nargs="*")
     sub.add_parser("mcp2", help="MCP v2: 3-year hierarchical model, ablations with CIs -> gold.mcp_v2_*")
+    tm = sub.add_parser("train-mcp", help="refresh inputs, train the production price model (run on the Mac), upload to S3")
+    tm.add_argument("--no-upload", action="store_true")
+    fm = sub.add_parser("forecast-mcp", help="forecast one delivery day with the saved model -> gold.mcp_live_forecast")
+    fm.add_argument("day", nargs="?")
     sv = sub.add_parser("serve", help="dashboard + API on http://localhost:8000")
     sv.add_argument("--port", type=int, default=8000)
     sv.add_argument("--host", default="127.0.0.1")
@@ -100,6 +104,16 @@ def main(argv=None) -> None:
     elif args.cmd == "mcp2":
         from . import mcp_daily
         out = {k: v.round(3).to_dict("records") for k, v in mcp_daily.run().items()}
+    elif args.cmd == "train-mcp":
+        from . import mcp_daily
+        out = {"inputs": mcp_daily.refresh_inputs(), "model": mcp_daily.train_production()}
+        if not args.no_upload:
+            out["uploaded"] = mcp_daily.upload_artifact()
+    elif args.cmd == "forecast-mcp":
+        from . import mcp_daily
+        f = mcp_daily.predict_live(args.day)
+        out = {"day": str(f.date.iloc[0].date()), "version": f.version.iloc[0], "mean_forecast": round(float(f.forecast.mean())),
+               "inputs_missing": f.inputs_missing.iloc[0]}
     elif args.cmd == "report":
         from . import report
         out = report.write()

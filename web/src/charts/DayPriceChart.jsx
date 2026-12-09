@@ -26,8 +26,8 @@ export function DayPriceChart({ rows, selected, onSelect, height = 320, yMax = 1
   const last = rows.at(-1);
   // end labels sit at each line's last value, pushed apart when the lines end close together
   let fy = last ? y(last.forecast) : 0;
-  let ay = last ? y(last.mcp) : 0;
-  if (last && Math.abs(fy - ay) < 14) {
+  let ay = last && last.mcp != null ? y(last.mcp) : null;
+  if (last && ay != null && Math.abs(fy - ay) < 14) {
     const mid = (fy + ay) / 2;
     const up = last.forecast >= last.mcp;
     fy = mid + (up ? -7 : 7);
@@ -76,7 +76,7 @@ export function DayPriceChart({ rows, selected, onSelect, height = 320, yMax = 1
           {sel && <rect className="day-price-sel" x={x(selected) - Math.max(3, w / 192)} y={0} width={Math.max(6, w / 96)} height={h} />}
           <path d={band(rows)} fill={FC} opacity={0.16} />
           <path d={fc(rows)} fill="none" stroke={FC} strokeWidth={2} />
-          <path d={ac(rows)} fill="none" stroke={AC} strokeWidth={2} />
+          {rows.some((r) => r.mcp != null) && <path d={ac(rows)} fill="none" stroke={AC} strokeWidth={2} />}
           {sel && (
             <>
               <circle cx={x(sel.block)} cy={y(sel.forecast)} r={4.5} fill={FC} stroke="var(--dh-raised)" strokeWidth={2} />
@@ -86,7 +86,7 @@ export function DayPriceChart({ rows, selected, onSelect, height = 320, yMax = 1
           {last && (
             <g className="day-price-ends">
               <text x={w + 8} y={fy} dy="0.32em" style={{ fill: FC }}>Forecast</text>
-              <text x={w + 8} y={ay} dy="0.32em">Actual</text>
+              {ay != null && <text x={w + 8} y={ay} dy="0.32em">Actual</text>}
             </g>
           )}
           <rect width={w} height={h} fill="transparent" onMouseMove={pick} onClick={pick} style={{ cursor: "crosshair" }} />

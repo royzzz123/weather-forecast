@@ -249,22 +249,51 @@ def _day_view_src() -> str | None:
     return None
 
 
+def _live_dates() -> list[str]:
+    try:
+        return [str(d)[:10] for d in _q("SELECT DISTINCT date FROM gold.mcp_live_forecast ORDER BY 1").date]
+    except Exception:
+        return []
+
+
 @app.get("/api/mcp/day")
 def mcp_day(date: str | None = None):
     """One delivery day: forecast vs actual MCP per 15-minute block with its 90 % range, the
-    day's accuracy (100 - WAPE) and how often the range held, that day and over all days."""
+    day's accuracy (100 - WAPE, once every actual is in) and how often the range held. Live
+    forecasts (made each morning by the host with the model trained on the Mac) take
+    precedence over backtest days; the actual fills in when IEX publishes it."""
     src = _day_view_src()
-    if src is None:
+    back = [str(d)[:10] for d in _q(f"SELECT DISTINCT date FROM {src} ORDER BY 1").date] if src else []
+    live = _live_dates()
+    dates = sorted(set(back) | set(live))
+    if not dates:
         return {"dates": [], "rows": []}
-    dates = [str(d)[:10] for d in _q(f"SELECT DISTINCT date FROM {src} ORDER BY 1").date]
     day = date if date in dates else dates[-1]
-    rows = _q(f"""SELECT block, delivery_start_ist AS t, mcp, forecast, lo, hi FROM {src}
-                  WHERE date = CAST(? AS DATE) ORDER BY block""", [day])
-    allc = _q(f"SELECT avg(CASE WHEN mcp BETWEEN lo - 1e-6 AND hi + 1e-6 THEN 1 ELSE 0 END) AS c, any_value(model) AS model FROM {src}")
-    acc = 100 - 100 * (rows.forecast - rows.mcp).abs().sum() / rows.mcp.sum()
-    inside = ((rows.mcp >= rows.lo - 1e-6) & (rows.mcp <= rows.hi + 1e-6)).mean()
-    return {"dates": dates, "date": day, "model": allc.model.iloc[0], "accuracy_pct": round(float(acc), 1),
-            "range_hit_day_pct": round(100 * float(inside), 1), "range_hit_all_pct": round(100 * float(allc.c.iloc[0]), 1),
+    is_live = day in live
+    if is_live:
+        rows = _q("""SELECT f.block, f.delivery_start_ist AS t, p.mcp, f.forecast, f.lo, f.hi,
+                            any_value(f.model) OVER () AS model, any_value(f.version) OVER () AS version,
+                            any_value(f.trained_through) OVER () AS trained_through, any_value(f.made_at) OVER () AS made_at
+                     FROM gold.mcp_live_forecast f
+                     LEFT JOIN silver.iex_dam_15min p ON p.date = f.date AND p.block = f.block
+                     WHERE f.date = CAST(? AS DATE) ORDER BY f.block""", [day])
+        model, meta = rows.model.iloc[0], {"version": rows.version.iloc[0], "trained_through": str(rows.trained_through.iloc[0]),
+                                           "made_at": str(rows.made_at.iloc[0])}
+        rows = rows.drop(columns=["model", "version", "trained_through", "made_at"])
+    else:
+        rows = _q(f"""SELECT block, delivery_start_ist AS t, mcp, forecast, lo, hi, model FROM {src}
+                      WHERE date = CAST(? AS DATE) ORDER BY block""", [day])
+        model, meta = rows.model.iloc[0], {}
+        rows = rows.drop(columns=["model"])
+    have = rows.mcp.notna()
+    acc = (100 - 100 * (rows.forecast[have] - rows.mcp[have]).abs().sum() / rows.mcp[have].sum()) if have.all() else None
+    inside = ((rows.mcp >= rows.lo - 1e-6) & (rows.mcp <= rows.hi + 1e-6))[have].mean() if have.any() else None
+    allc = _q(f"SELECT avg(CASE WHEN mcp BETWEEN lo - 1e-6 AND hi + 1e-6 THEN 1 ELSE 0 END) AS c FROM {src}") if src else None
+    return {"dates": dates, "live_dates": live, "date": day, "live": is_live, "model": model, **meta,
+            "accuracy_pct": None if acc is None else round(float(acc), 1),
+            "actual_blocks": int(have.sum()),
+            "range_hit_day_pct": None if inside is None else round(100 * float(inside), 1),
+            "range_hit_all_pct": None if allc is None else round(100 * float(allc.c.iloc[0]), 1),
             "rows": _records(rows)}
 
 

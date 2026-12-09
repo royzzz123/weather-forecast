@@ -233,12 +233,27 @@ def _gbm_reg(loss="squared_error", **kw):
     return HistGradientBoostingRegressor(loss=loss, **p)
 
 
-def stage1_oof(df: pd.DataFrame, first_test: pd.Timestamp, use_weather: bool = True) -> pd.DataFrame:
+REFIT_DAYS = 7  # out-of-fold refit step; production training uses 28 (4x fewer fits, same idea)
+
+
+def _weeks(first_test, last, models):
+    """Refit points for out-of-fold runs; with saved `models`, one pass that only predicts."""
+    return [first_test] if models is not None else list(pd.date_range(first_test, last, freq=f"{REFIT_DAYS}D"))
+
+
+def _window(df, w0, models):
+    return (df.date >= w0) if models is not None else (df.date >= w0) & (df.date < w0 + pd.Timedelta(days=REFIT_DAYS))
+
+
+def stage1_oof(df: pd.DataFrame, first_test: pd.Timestamp, use_weather: bool = True,
+               models: dict | None = None, capture: dict | None = None) -> pd.DataFrame:
     """Out-of-fold daily predictions from `first_test` on: weekly expanding refits.
     For each target: persistence (T-3), seasonal naive (T-7), GBM and ridge on the change from
-    T-3, and an equal blend of the two learned models."""
+    T-3, and an equal blend of the two learned models.
+    `capture`: keep the last fitted models (production training). `models`: skip fitting and
+    apply these to every row from `first_test` on (production inference)."""
     df = df.copy()
-    weeks = pd.date_range(first_test, df.date.max(), freq="7D")
+    weeks = _weeks(first_test, df.date.max(), models)
     for tgt in S1_TARGETS:
         lag, wk = f"lag_{tgt}", f"wk_{tgt}"
         feats = S1_BASE + [lag, wk, f"wk2_{tgt}"] + ([f for f in S1_WX[tgt] if f in df] if use_weather else [])
@@ -247,19 +262,26 @@ def stage1_oof(df: pd.DataFrame, first_test: pd.Timestamp, use_weather: bool = T
         for name in ("gbm", "ridge"):
             df[f"p1_{tgt}_{name}"] = np.nan
         for w0 in weeks:
-            idx = (df.date >= w0) & (df.date < w0 + pd.Timedelta(days=7))
-            tr = df[(df.date < w0 - pd.Timedelta(days=3)) & df[tgt].notna() & df[lag].notna() & df[wk].notna()]
-            if len(tr) < 120 or not idx.any():
+            idx = _window(df, w0, models)
+            if models is not None:
+                g, r, med = models[("s1", tgt)]
+            else:
+                tr = df[(df.date < w0 - pd.Timedelta(days=3)) & df[tgt].notna() & df[lag].notna() & df[wk].notna()]
+                if len(tr) < 120 or not idx.any():
+                    continue
+                y = tr[tgt] - tr[lag]
+                g = _gbm_reg().fit(tr[feats], y)
+                med = tr[feats].median()
+                r = make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-2, 3, 12))).fit(tr[feats].fillna(med), y)
+                if capture is not None:
+                    capture[("s1", tgt)] = (g, r, med)
+            if not idx.any():
                 continue
-            y = tr[tgt] - tr[lag]
-            g = _gbm_reg().fit(tr[feats], y)
             df.loc[idx, f"p1_{tgt}_gbm"] = g.predict(df.loc[idx, feats]) + df.loc[idx, lag]
-            Xr = tr[feats].fillna(tr[feats].median())
-            r = make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-2, 3, 12))).fit(Xr, y)
-            df.loc[idx, f"p1_{tgt}_ridge"] = r.predict(df.loc[idx, feats].fillna(tr[feats].median())) + df.loc[idx, lag]
+            df.loc[idx, f"p1_{tgt}_ridge"] = r.predict(df.loc[idx, feats].fillna(med)) + df.loc[idx, lag]
         df[f"p1_{tgt}_blend"] = df[[f"p1_{tgt}_gbm", f"p1_{tgt}_ridge"]].mean(axis=1, skipna=False)
     try:
-        df["p1_energy_met_mu_states"] = state_sum_oof(df, first_test)
+        df["p1_energy_met_mu_states"] = state_sum_oof(df, first_test, models, capture)
     except Exception as e:  # state table missing: national models only
         log.warning("state-sum stage 1 skipped: %s", e)
     return df
@@ -297,7 +319,7 @@ def state_frame() -> pd.DataFrame:
     return df
 
 
-def state_sum_oof(s1: pd.DataFrame, first_test: pd.Timestamp) -> pd.Series:
+def state_sum_oof(s1: pd.DataFrame, first_test: pd.Timestamp, models: dict | None = None, capture: dict | None = None) -> pd.Series:
     """All-India energy for each day as (sum of state predictions) + (the rest of India at its
     T-3 level). One pooled model learns each state's relative change from T-3."""
     df = state_frame()
@@ -306,13 +328,24 @@ def state_sum_oof(s1: pd.DataFrame, first_test: pd.Timestamp) -> pd.Series:
     df["rel"] = (df.energy_met_mu - df.lag) / df.lag
     df["wk_rel"], df["wk2_rel"] = df.wk / df.lag - 1, df.wk2 / df.lag - 1
     feats = [f for f in feats if f not in ("wk", "wk2")] + ["wk_rel", "wk2_rel"]
+    if models is not None:  # state codes must mean the same states as in training
+        df["state_code"] = df.state.map(models[("states", "codes")]).fillna(-1).astype(int)
+    elif capture is not None:
+        capture[("states", "codes")] = dict(zip(df.state, df.state_code))
     df["pred"] = np.nan
-    for w0 in pd.date_range(first_test, df.date.max(), freq="7D"):
-        idx = (df.date >= w0) & (df.date < w0 + pd.Timedelta(days=7))
-        tr = df[(df.date < w0 - pd.Timedelta(days=3)) & df.rel.notna() & np.isfinite(df.rel)]
-        if tr.date.nunique() < 120 or not idx.any():
+    for w0 in _weeks(first_test, df.date.max(), models):
+        idx = _window(df, w0, models)
+        if models is not None:
+            m = models[("states", "model")]
+        else:
+            tr = df[(df.date < w0 - pd.Timedelta(days=3)) & df.rel.notna() & np.isfinite(df.rel)]
+            if tr.date.nunique() < 120 or not idx.any():
+                continue
+            m = _gbm_reg(min_samples_leaf=60).fit(tr[feats], tr.rel.clip(-0.5, 0.5))
+            if capture is not None:
+                capture[("states", "model")] = m
+        if not idx.any():
             continue
-        m = _gbm_reg(min_samples_leaf=60).fit(tr[feats], tr.rel.clip(-0.5, 0.5))
         df.loc[idx, "pred"] = df.loc[idx, "lag"] * (1 + m.predict(df.loc[idx, feats]))
     by_day = df.groupby("date").agg(pred_states=("pred", lambda x: x.sum(min_count=len(x))), lag_states=("lag", "sum"))
     out = s1[["date", "lag_energy_met_mu"]].merge(by_day.reset_index(), on="date", how="left")
@@ -374,7 +407,7 @@ def block_frame() -> pd.DataFrame:
     return df
 
 
-def block_stage1_oof(first_test: pd.Timestamp) -> pd.DataFrame:
+def block_stage1_oof(first_test: pd.Timestamp, models: dict | None = None, capture: dict | None = None) -> pd.DataFrame:
     """Out-of-fold per-block predictions (weekly expanding refits), as relative change from
     the same block on T-3 for demand and as levels for solar/wind (which swing to ~0)."""
     df = block_frame()
@@ -387,24 +420,33 @@ def block_stage1_oof(first_test: pd.Timestamp) -> pd.DataFrame:
         feats = base + [lag, wk] + [f for f in BLK_WX[tgt] if f in df]
         col = f"b1_{BLK_TARGETS[tgt]}"
         df[col] = np.nan
-        for w0 in pd.date_range(first_test, df.date.max(), freq="7D"):
-            idx = (df.date >= w0) & (df.date < w0 + pd.Timedelta(days=7))
-            tr = df[(df.date < w0 - pd.Timedelta(days=3)) & df[tgt].notna() & df[lag].notna()]
-            if tr.date.nunique() < 60 or not idx.any():
+        f2 = feats + [f"cf_lag_{tgt}", f"cf_wk_{tgt}"] if tgt == "solar_mw" else feats
+        for w0 in _weeks(first_test, df.date.max(), models):
+            idx = _window(df, w0, models)
+            if models is not None:
+                m = models[("b1", tgt)]
+            else:
+                tr = df[(df.date < w0 - pd.Timedelta(days=3)) & df[tgt].notna() & df[lag].notna()]
+                if tr.date.nunique() < 60 or not idx.any():
+                    continue
+                if tgt == "demand_mw":
+                    m = _gbm_reg(min_samples_leaf=80).fit(tr[feats], tr[tgt] / tr[lag] - 1)
+                elif tgt == "solar_mw":
+                    # capacity factor: fixes the low bias from capacity growth (-518 -> +174 MW on the
+                    # 42 days); for wind the 28-day peak follows the season, not capacity, and it hurt
+                    tr = tr[tr[f"scale_{tgt}"] > 0]
+                    m = _gbm_reg(min_samples_leaf=80).fit(tr[f2], tr[tgt] / tr[f"scale_{tgt}"])
+                else:
+                    m = _gbm_reg(min_samples_leaf=80).fit(tr[feats], tr[tgt])
+                if capture is not None:
+                    capture[("b1", tgt)] = m
+            if not idx.any():
                 continue
             if tgt == "demand_mw":
-                m = _gbm_reg(min_samples_leaf=80).fit(tr[feats], tr[tgt] / tr[lag] - 1)
                 df.loc[idx, col] = df.loc[idx, lag] * (1 + m.predict(df.loc[idx, feats]))
             elif tgt == "solar_mw":
-                # capacity factor: fixes the low bias from capacity growth (-518 -> +174 MW on the
-                # 42 days); for wind the 28-day peak follows the season, not capacity, and it hurt
-                sc = f"scale_{tgt}"
-                tr = tr[tr[sc] > 0]
-                f2 = feats + [f"cf_lag_{tgt}", f"cf_wk_{tgt}"]
-                m = _gbm_reg(min_samples_leaf=80).fit(tr[f2], tr[tgt] / tr[sc])
-                df.loc[idx, col] = np.clip(m.predict(df.loc[idx, f2]), 0, 1.2) * df.loc[idx, sc]
+                df.loc[idx, col] = np.clip(m.predict(df.loc[idx, f2]), 0, 1.2) * df.loc[idx, f"scale_{tgt}"]
             else:
-                m = _gbm_reg(min_samples_leaf=80).fit(tr[feats], tr[tgt])
                 df.loc[idx, col] = np.clip(m.predict(df.loc[idx, feats]), 0, None)
         df[f"b1_{BLK_TARGETS[tgt]}_persist"] = df[lag]
     df["b1_net"] = df.b1_demand - df.b1_solar - df.b1_wind
@@ -425,12 +467,18 @@ def block_stage1_scores(df: pd.DataFrame, test_from: pd.Timestamp) -> pd.DataFra
 
 
 # ------------------------------------------------------------------ stage 2: price per block
-def price_frame() -> pd.DataFrame:
+def price_frame(extend_to: pd.Timestamp | None = None) -> pd.DataFrame:
     """The 15-minute price table with every price-side feature mcp.py uses (prices up to T-1,
-    bid ratio of T-1) plus season terms."""
+    bid ratio of T-1) plus season terms. `extend_to` adds empty rows for days not priced yet
+    (the day being forecast)."""
     con = lake.connect(read_only=True)
     p = con.execute("SELECT date, block, delivery_start_ist, mcp, purchase_bid, sell_bid FROM silver.iex_dam_15min ORDER BY 1, 2").df()
     con.close()
+    if extend_to is not None and pd.Timestamp(extend_to) > p.date.max():
+        new = pd.MultiIndex.from_product([pd.date_range(p.date.max() + pd.Timedelta(days=1), extend_to), range(1, 97)],
+                                         names=["date", "block"]).to_frame(index=False)
+        new["delivery_start_ist"] = new.date + pd.to_timedelta((new.block - 1) * 15, unit="min")
+        p = pd.concat([p, new], ignore_index=True)
     wide = p.pivot(index="date", columns="block", values="mcp")
     df = p.copy()
     for lag in (1, 2, 7, 14):
@@ -471,16 +519,24 @@ def choose_stage1(s1: pd.DataFrame, before: pd.Timestamp, days: int = 90) -> dic
 
 
 
-def build(first_test: pd.Timestamp | None = None) -> pd.DataFrame:
+def build(first_test: pd.Timestamp | None = None, models: dict | None = None, capture: dict | None = None,
+          predict_from: pd.Timestamp | None = None, extend_to: pd.Timestamp | None = None) -> pd.DataFrame:
     # stage-1 predictions are out-of-fold over the whole history (after a warm-up), so the
-    # price model trains on the same kind of noisy stage-1 inputs it will see when deployed
+    # price model trains on the same kind of noisy stage-1 inputs it will see when deployed.
+    # With saved `models` (inference) stage 1 is only applied from `predict_from` on.
     if "s1" not in _CACHE:
         f = stage1_frame()
-        _CACHE["s1"] = stage1_oof(f, f.date.min() + pd.Timedelta(days=S1_WARMUP_DAYS))
+        start = predict_from if models is not None else f.date.min() + pd.Timedelta(days=S1_WARMUP_DAYS)
+        _CACHE["s1"] = stage1_oof(f, start, models=models, capture=capture)
     s1 = _CACHE["s1"]
-    pick = choose_stage1(s1, first_test if first_test is not None else s1.dropna(subset=["energy_met_mu"]).date.max())
+    if models is not None:
+        pick = models["pick"]
+    else:
+        pick = choose_stage1(s1, first_test if first_test is not None else s1.dropna(subset=["energy_met_mu"]).date.max())
+        if capture is not None:
+            capture["pick"] = pick
     log.info("stage-1 models chosen on validation: %s", pick)
-    df = price_frame()
+    df = price_frame(extend_to)
     if _has_lagged():
         hourly, _ = hourly_weather()
         df = df.merge(hourly.rename(columns={"valid_time": "valid_hour_utc"}), on="valid_hour_utc", how="left")
@@ -494,7 +550,8 @@ def build(first_test: pd.Timestamp | None = None) -> pd.DataFrame:
         df[f"or_{short}"] = df[tgt]  # oracle: the actual of T (upper bound only)
     # per-block stage 1 (2 years of 15-minute SCADA), also out-of-fold over the history
     if "b1" not in _CACHE:
-        _CACHE["b1"] = block_stage1_oof(df.date.min() + pd.Timedelta(days=S1_WARMUP_DAYS))
+        start = predict_from if models is not None else df.date.min() + pd.Timedelta(days=S1_WARMUP_DAYS)
+        _CACHE["b1"] = block_stage1_oof(start, models=models, capture=capture)
     b = _CACHE["b1"]
     bcols = ["b1_demand", "b1_solar", "b1_wind", "b1_net", "b1_net_persist", "net_demand_mw"]
     df = df.merge(b[["date", "block", *bcols]], on=["date", "block"], how="left")
@@ -589,6 +646,139 @@ def backtest(test_days: int = 42, refit_every: int = 7, train_days: int | None =
     p = pd.concat(out)
     p["ens_mean"] = p[["gbm_calendar", "gbm_weather", "gbm_causal"]].mean(axis=1) if {"gbm_weather", "gbm_causal"} <= set(p) else np.nan
     return p
+
+
+# ------------------------------------------------------------------ production: train on the Mac, predict on the host
+PROD_MODEL = "gbm_causal_block_capaware"  # best deployable over the full-year test (section 1h)
+MODEL_DIR = config.DATA / "models"
+ARTIFACT = MODEL_DIR / "mcp_v2.joblib"
+ARTIFACT_META = MODEL_DIR / "mcp_v2.json"
+
+
+def _price_models(tr: pd.DataFrame, feats: list[str]):
+    reg = _gbm_reg("absolute_error", min_samples_leaf=80).fit(tr[feats], tr.mcp)
+    clf = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=80,
+                                         random_state=0).fit(tr[feats], tr.mcp >= CAP - 1)
+    return reg, clf
+
+
+def _price_predict(reg, clf, X: pd.DataFrame) -> np.ndarray:
+    return np.clip(np.where(clf.predict_proba(X)[:, 1] > 0.5, CAP, reg.predict(X)), 0, CAP)
+
+
+def train_production(refit_days: int = 28, calib_days: int = 28) -> dict:
+    """Fit the production model on all history, in stages so memory stays small:
+      1. stage 1 (daily, state-sum, 15-min) out-of-fold over the history, refit every
+         `refit_days`, keeping the last fitted models;
+      2. the price model (regressor + cap classifier) on every priced day;
+      3. a 90 % range: the same price model refit without the last `calib_days` days, scored on
+         them, error quantiles by hour (an honest holdout, not in-sample residuals).
+    Saves one joblib artifact plus a small JSON with its dates."""
+    import gc
+    import json as _json
+
+    import joblib
+
+    global REFIT_DAYS
+    REFIT_DAYS, old = refit_days, REFIT_DAYS
+    try:
+        _CACHE.clear()
+        ingest_lagged()
+        cap: dict = {}
+        df = build(capture=cap)
+    finally:
+        REFIT_DAYS = old
+    feats = variants(True)[PROD_MODEL]["feats"]
+    df = df.dropna(subset=["mcp_d14"])
+    _CACHE.clear()
+    gc.collect()
+    tr = df[df.mcp.notna()]
+    last = tr.date.max()
+    hold = tr.date > last - pd.Timedelta(days=calib_days)
+    r0, c0 = _price_models(tr[~hold], feats)
+    h = tr[hold].assign(pred=lambda x: _price_predict(r0, c0, x[feats]))
+    h["err"] = h.mcp - h.pred
+    err_q = h.groupby("hour").err.quantile([0.05, 0.95]).unstack().rename(columns={0.05: "lo", 0.95: "hi"})
+    del r0, c0
+    gc.collect()
+    reg, clf = _price_models(tr, feats)
+    art = {"version": pd.Timestamp.utcnow().strftime("%Y%m%dT%H%MZ"), "model": PROD_MODEL, "feats": feats,
+           "stage1": cap, "price": (reg, clf), "err_q": err_q, "trained_through": str(last.date()),
+           "rows": int(len(tr)), "demand_nodes": demand_nodes()}
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    joblib.dump(art, ARTIFACT, compress=3)
+    meta = {k: art[k] for k in ("version", "model", "trained_through", "rows")}
+    meta["holdout_mae_paise_kwh"] = round(float(h.err.abs().mean() / 10), 1)
+    meta["trained_at"] = pd.Timestamp.utcnow().isoformat()
+    ARTIFACT_META.write_text(_json.dumps(meta, indent=1))
+    return meta
+
+
+def refresh_inputs(days: int = 21) -> dict:
+    """Bring prices, Grid-India data and lag-2 weather up to date (cheap, idempotent): run before
+    training on the Mac and before each live forecast on the host."""
+    from datetime import date, timedelta
+
+    from . import acquire, psp
+
+    t = date.today()
+    out = {"iex": acquire.fetch_iex(t - timedelta(days=days), t + timedelta(days=1)), "psp": psp.fetch_recent(days)}
+    out["weather_failed"] = acquire.fetch_lagged(all_nodes(), t - timedelta(days=days), t + timedelta(days=2), f"mcp2-live/{t}")
+    mcp.ingest_iex()
+    psp.ingest()
+    ingest_lagged()
+    return out
+
+
+def upload_artifact(bucket: str = "wxp-lake-970061059570") -> list[str]:
+    """Copy the trained artifact to S3 (versioned copy + latest), where the host picks it up."""
+    import json as _json
+    import subprocess
+
+    v = _json.loads(ARTIFACT_META.read_text())["version"]
+    done = []
+    for src, key in ((ARTIFACT, f"models/mcp_v2/{v}.joblib"), (ARTIFACT, "models/mcp_v2.joblib"), (ARTIFACT_META, "models/mcp_v2.json")):
+        subprocess.run(["aws", "s3", "cp", str(src), f"s3://{bucket}/{key}", "--only-show-errors"], check=True)
+        done.append(key)
+    return done
+
+
+def predict_live(day: str | None = None) -> pd.DataFrame:
+    """Forecast all 96 blocks of delivery day `day` (default: tomorrow, IST) with the saved
+    artifact, using only what is in the lake now, and store it in gold.mcp_live_forecast.
+    Run before the 10:00 IST decision so every input is one a trader would have had."""
+    import joblib
+
+    art = joblib.load(ARTIFACT)
+    now_ist = pd.Timestamp.utcnow().tz_localize(None) + pd.Timedelta(minutes=330)
+    day = pd.Timestamp(day) if day else now_ist.normalize() + pd.Timedelta(days=1)
+    if not NODES_CSV.exists():  # the host uses the training run's nodes, never its own choice
+        NODES_CSV.parent.mkdir(parents=True, exist_ok=True)
+        art["demand_nodes"].to_csv(NODES_CSV, index=False)
+    _CACHE.clear()
+    ingest_lagged()
+    df = build(models=art["stage1"], predict_from=day - pd.Timedelta(days=1), extend_to=day)
+    _CACHE.clear()
+    rows = df[df.date == day].copy()
+    if len(rows) != 96:
+        raise RuntimeError(f"{day.date()}: {len(rows)} blocks built, expected 96")
+    reg, clf = art["price"]
+    rows["forecast"] = _price_predict(reg, clf, rows[art["feats"]])
+    q = art["err_q"]
+    rows["lo"] = np.clip(rows.forecast + rows.hour.map(q["lo"]), 0, CAP)
+    rows["hi"] = np.clip(rows.forecast + rows.hour.map(q["hi"]), 0, CAP)
+    missing = [f for f in art["feats"] if rows[f].isna().all()]
+    out = rows[["date", "block", "delivery_start_ist", "forecast", "lo", "hi"]].assign(
+        model=art["model"], version=art["version"], trained_through=art["trained_through"],
+        made_at=pd.Timestamp.utcnow().tz_localize(None), inputs_missing=", ".join(missing) or None)
+    con = lake.connect()
+    con.execute("CREATE SCHEMA IF NOT EXISTS gold")
+    con.execute("CREATE TABLE IF NOT EXISTS gold.mcp_live_forecast AS SELECT * FROM out LIMIT 0")
+    # one forecast per day: a rerun before the decision replaces it
+    con.execute("DELETE FROM gold.mcp_live_forecast WHERE date = ?", [day])
+    con.execute("INSERT INTO gold.mcp_live_forecast SELECT * FROM out")
+    con.close()
+    return out
 
 
 # ------------------------------------------------------------------ day view with a 90 % range

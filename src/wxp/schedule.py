@@ -26,6 +26,9 @@ Cadence (UTC) is set by when each source actually publishes:
                                      correction (MOS), MCP backtest
   health         0 */6 * * *         freshness checks; fails (and alerts) if any
                                      source is late beyond its normal lag
+  mcp_forecast   0 4 * * *           price forecast for tomorrow with the model trained
+                                     on the Mac (S3 models/mcp_v2.joblib), at 09:30 IST,
+                                     before the 10:00 IST decision
   iex_dam        45 8,10 * * *       DAM for D+1 clears ~13:00 IST (07:30 UTC);
                                      re-pulls last 3 days to catch revisions
   era5_daily     0 3 * * *           ERA5T runs ~5-6 days behind; pull any day in
@@ -115,6 +118,17 @@ def job_stations_daily() -> dict:
     return out
 
 
+def job_mcp_forecast() -> dict:
+    from . import mcp_daily
+
+    if not mcp_daily.ARTIFACT.exists():
+        raise RuntimeError("no trained price model on this host yet (run `wxp train-mcp` on the Mac)")
+    inputs = mcp_daily.refresh_inputs(days=12)
+    f = mcp_daily.predict_live()
+    return {"day": str(f.date.iloc[0].date()), "version": f.version.iloc[0], "trained_through": f.trained_through.iloc[0],
+            "inputs_missing": f.inputs_missing.iloc[0], "failed": inputs["weather_failed"]}
+
+
 def job_weekly_refresh() -> dict:
     """Retrain on everything collected so far and re-score. Gold is rebuilt first so the
     models see the latest silver."""
@@ -154,10 +168,23 @@ def job_health() -> dict:
     except Exception:
         recent = []
     con.close()
+    from . import mcp_daily  # price model trained on the Mac: alert if it has not been refreshed
+    if mcp_daily.ARTIFACT_META.exists():
+        meta = json.loads(mcp_daily.ARTIFACT_META.read_text())
+        age = (now - pd_ts(meta["trained_at"])).total_seconds() / 3600
+        checks["price model (trained on the Mac)"] = {"latest": meta["trained_at"], "age_h": round(age, 1), "max_h": 24 * 15}
+        if age > 24 * 15:
+            late.append("price model (trained on the Mac)")
     out = {"checks": checks, "late": late, "failed_jobs_24h": [list(map(str, r)) for r in recent]}
     if late:
         raise StaleData(f"late: {', '.join(late)}", out)
     return out
+
+
+def pd_ts(s: str) -> datetime:
+    import pandas as pd
+
+    return pd.Timestamp(s).tz_localize(None).to_pydatetime() if pd.Timestamp(s).tzinfo is None else pd.Timestamp(s).tz_convert(None).to_pydatetime()
 
 
 class StaleData(RuntimeError):
@@ -221,10 +248,11 @@ JOBS = {
     "forecast_fine": job_forecast_fine,
     "stations_daily": job_stations_daily,
     "weekly_refresh": job_weekly_refresh,
+    "mcp_forecast": job_mcp_forecast,
     "build_gold": lambda: {},
 }
 JOBS["health"] = job_health
-NO_GOLD = {"health", "weekly_refresh"}  # health only reads; weekly_refresh rebuilds gold itself
+NO_GOLD = {"health", "weekly_refresh", "mcp_forecast"}  # health only reads; weekly_refresh rebuilds gold itself
 
 
 def run_job(name: str) -> dict:

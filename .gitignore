@@ -19,3 +19,4 @@ web/src/ds/*/
 !web/src/ds/README.md
 !web/src/ds/index.js
 .DS_Store
+deploy/mac/env

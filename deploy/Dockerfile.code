@@ -1,0 +1,14 @@
+# Code-only image: the last released image (all dependencies installed) + new source and dashboard.
+# For when PyPI is unreachable or slow; the full Dockerfile is still the reference build.
+#   docker build --platform linux/arm64 -f deploy/Dockerfile.code --build-arg BASE=<ecr>/wxp:latest -t <ecr>/wxp:latest .
+ARG BASE
+FROM node:22-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --silent
+COPY web/ ./
+RUN npm run build
+
+FROM ${BASE}
+COPY src/wxp /usr/local/lib/python3.12/site-packages/wxp
+COPY --from=web /web/dist /app/web/dist

@@ -125,7 +125,7 @@ def job_weekly_refresh() -> dict:
 
 # Normal lag of each source behind "now" (hours) and how much slack before it counts as late.
 FRESHNESS = {
-    "forecast 00z (grid)": ("SELECT max(run_time) FROM silver.forecast_hourly WHERE model = 'ecmwf_ifs025' AND grid_id IN (SELECT grid_id FROM silver.grid_cell WHERE grid = 'g025')", 36),
+    "forecast 00z (grid)": ("SELECT max(run_time) FROM silver.forecast_hourly WHERE model = 'ecmwf_ifs025' AND hour(run_time) = 0 AND grid_id IN (SELECT grid_id FROM silver.grid_cell WHERE grid = 'g025')", 36),
     "forecast 18z (price nodes)": ("SELECT max(run_time) FROM silver.forecast_hourly WHERE model = 'ecmwf_ifs025' AND hour(run_time) = 18", 36),
     "ERA5 (preliminary)": ("SELECT max(valid_time) FROM silver.reanalysis_current", 24 * 9),
     "IEX prices": ("SELECT max(delivery_start_ist) - INTERVAL 330 MINUTE FROM silver.iex_dam_15min", 24),

@@ -96,12 +96,66 @@ top of the classifier changes nothing (p = 0.51). The classifier cuts error on c
 from 53.4 to 36.5 and gives back a little on the rest (54.0 to 56.4, false "cap" calls).
 Averaging models adds almost nothing (51.1).
 
+Tuning the classifier's threshold on the 8 weeks before each test week (instead of the
+MAE-optimal 0.5) made it *worse*: 51.8 vs 51.3 (p = 0.01). The chosen thresholds swung between
+0.30 and 0.75 week to week; eight weeks of validation are too noisy to beat the value the
+theory gives.
+
 ### 1e. Recency weighting
 
 Weighting recent days more (half-life one year) did not help on the 42 days (51.1 vs 50.9);
 the price-lag features already carry the current level.
 
-__WEATHER__
+### 1f. Three years of forecast weather, checked before use
+
+Open-Meteo's Previous Runs API returns, for every hour, the value forecast N days earlier,
+stitched into a continuous series: three years of ECMWF forecasts at 38 nodes (34
+population-weighted demand nodes plus the solar and wind parks) in 13 requests. Before trusting
+it, the lag-2 series was matched against the individual runs stored for Jul-Dec 2026:
+
+| Rule tested: value for hour v comes from the run at ... | mean difference C |
+|---|---|
+| floor to 6 h of (v - 48 h) | **0.11** |
+| floor to 6 h of (v - 42 h) | 0.29 |
+| floor to 6 h of (v - 54 h) | 0.49 |
+| 00z two calendar days before | 0.38 |
+
+So every lag-2 value comes from a run issued at least 48 h before the hour it forecasts. For
+delivery day T the latest hour (18:00 UTC) uses the 18z run of T-2, published about 02:00 UTC
+on T-1, before the 04:30 UTC (10:00 IST) decision: the same boundary as the live system.
+
+### 1g. With forecast weather: the system forecast improves a lot, prices do not
+
+Stage 1 with weather, 42 test days (out-of-fold, against repeating the latest published day):
+
+| Target | Model | Repeat T-3 | Change |
+|---|---|---|---|
+| Daily energy, sum of states | 105 MU | 149 MU | -30 % |
+| Daily solar | 30 MU | 36 MU | -16 % |
+| Daily wind | 39 MU | 69 MU | -43 % |
+| 15-min demand | 5,748 MW | 7,434 MW | -23 % |
+| 15-min wind | 1,892 MW | 3,053 MW | -38 % |
+| 15-min net demand | 6,289 MW | 8,227 MW | -24 % |
+
+With weather the validation step picks the weather models for solar and wind instead of
+persistence. But on prices, no weather variant beats the calendar model once the comparison is
+corrected for multiple models (best deployable: 49.6 vs 50.9, Holm p = 0.94); feeding raw
+weather straight into the price model does nothing (51.1). The same pattern as 1d: what the
+system will look like tomorrow is mostly already priced into yesterday's prices.
+
+Two fixes tried on the way:
+
+- **Solar as a capacity factor.** The level model under-forecast solar by 518 MW because
+  installed capacity keeps growing and trees cannot extrapolate. Forecasting output as a share
+  of the highest output seen in the 28 days up to T-3 removed the bias (+174 MW) and cut error
+  to 1,802 MW. The same trick made wind worse (2,046 MW): wind's 28-day peak follows the
+  season, not capacity. Kept for solar only.
+- **v1 with every 18z run.** The 18z runs v1 needs were incomplete (20 of ~160) when it was
+  first scored. With all of them: calendar 60.1, weather 60.7, causal 63.7, stage-1 net demand
+  still worse than persistence (9,004 vs 8,227 MW). Five months of weather are too few; v1's
+  conclusions stand, and v2's longer history is what changes them.
+
+__YEAR_WX__
 
 ## 2. Population-weighted weather
 
@@ -160,9 +214,13 @@ only digits). The number check is lenient: any matching number in the answer cou
 
 ## 6. Not done, and what to try next
 
-- Calibrate the cap classifier's threshold on a validation window (it over-calls caps a little).
+- Calibrate the classifier's *probabilities* (isotonic on a long validation window) rather
+  than its threshold; the threshold itself is best left at 0.5 (see 1d).
 - A quantile model for the uncapped part (the MAE-optimal forecast of a censored mixture is a
   shifted quantile, not the plain median).
+- Demand bias: over the full year the 15-min demand model under-forecasts by 1.4 GW on
+  average (persistence: 0.15 GW) - it lags demand surges; a trend term or a linear base
+  learner under the trees is the next thing to try.
 - Ensemble weather spread (51 ECMWF members) as an uncertainty input; too heavy for the free
   quota here.
 

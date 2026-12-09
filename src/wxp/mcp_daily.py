@@ -13,8 +13,10 @@ the same years. So:
           block's hour + the stage-1 predictions (out-of-fold)
 
 Information boundary is mcp.py's, unchanged: decision 10:00 IST on T-1; prices up to T-1;
-PSP up to T-3; weather from forecasts issued >= 48 h before each valid hour (lag 2, verified
-against stored single runs by `check_lagged_semantics`).
+PSP up to T-3; weather from forecasts issued >= 48 h before each valid hour (lag 2). Checked
+against stored single runs: a lag-2 value for valid hour v comes from the run at
+floor6(v - 48 h) (mean difference 0.11 C, other rules 0.3-0.5 C), so the latest hour of day T
+uses the 18z run of T-2, published ~02:00 UTC on T-1, before the 04:30 UTC decision.
 
 Everything is evaluated by rolling origin: weekly refits, each week predicted by a model that
 saw only earlier weeks. Uncertainty: 95 % intervals by a day-block bootstrap and a
@@ -38,6 +40,7 @@ from . import config, lake, mcp
 log = logging.getLogger(__name__)
 CAP = 10000.0  # IEX DAM price ceiling, Rs/MWh
 NODES_CSV = config.DATA / "derived" / "demand_nodes.csv"
+_CACHE: dict = {}  # weather and stage-1 OOF do not depend on the test window: compute once per process
 
 
 # ------------------------------------------------------------------ weather (lag-2 forecasts)
@@ -120,6 +123,8 @@ def mcp_nodes_grid():
 def hourly_weather() -> tuple[pd.DataFrame, pd.DataFrame]:
     """National and per-state population-weighted weather per UTC hour, plus solar/wind
     resource at the supply nodes. All from lag-2 forecasts."""
+    if "hourly_weather" in _CACHE:
+        return _CACHE["hourly_weather"]
     con = lake.connect(read_only=True)
     try:
         w = con.execute("SELECT * FROM silver.forecast_lagged WHERE lag_days = 2").df()
@@ -134,20 +139,26 @@ def hourly_weather() -> tuple[pd.DataFrame, pd.DataFrame]:
     # humid heat drives air-conditioning more than dry heat: a simple temperature-humidity index
     d["thi"] = d.t2m_c - 0.55 * (1 - d.rh / 100) * (d.t2m_c - 14.5)
 
-    def wmean(g, col, wcol):
-        return (g[col] * g[wcol]).sum() / g.loc[g[col].notna(), wcol].sum()
+    def wavg(keys, col, wcol):
+        # weighted mean that ignores missing values (weights renormalised over what is present)
+        ok = d[col].notna()
+        num = (d[col].where(ok, 0) * d[wcol]).groupby([d[k] for k in keys]).sum()
+        den = d[wcol].where(ok, 0).groupby([d[k] for k in keys]).sum()
+        return num / den.replace(0, np.nan)
 
-    nat = d.groupby("valid_time").apply(lambda g: pd.Series({
-        "w_temp_pop": wmean(g, "t2m_c", "w_national"), "w_cdd_pop": wmean(g, "cdd", "w_national"),
-        "w_thi_pop": wmean(g, "thi", "w_national"), "w_rh_pop": wmean(g, "rh", "w_national"),
-        "w_rain_pop": wmean(g, "precip_mm", "w_national")}), include_groups=False).reset_index()
+    nat = pd.DataFrame({"w_temp_pop": wavg(["valid_time"], "t2m_c", "w_national"),
+                        "w_cdd_pop": wavg(["valid_time"], "cdd", "w_national"),
+                        "w_thi_pop": wavg(["valid_time"], "thi", "w_national"),
+                        "w_rh_pop": wavg(["valid_time"], "rh", "w_national"),
+                        "w_rain_pop": wavg(["valid_time"], "precip_mm", "w_national")}).reset_index()
     sup = supply_nodes()
     s = w.merge(sup, on=["lat", "lon"])
     sol = s[s.kind == "solar"].groupby("valid_time").agg(w_ghi_solar=("ghi_wm2", "mean"), w_cloud_solar=("cloud_pct", "mean"))
     wnd = s[s.kind == "wind"].groupby("valid_time").agg(w_ws100_wind=("ws100_ms", "mean"))
     out = nat.merge(sol.reset_index(), on="valid_time", how="left").merge(wnd.reset_index(), on="valid_time", how="left")
     out["w_wind_power"] = out.w_ws100_wind.clip(upper=13) ** 3
-    st = d.groupby(["valid_time", "state"]).apply(lambda g: wmean(g, "cdd", "w_in_state"), include_groups=False).rename("cdd")
+    st = wavg(["valid_time", "state"], "cdd", "w_in_state").rename("cdd")
+    _CACHE["hourly_weather"] = (out, st.reset_index())
     return out, st.reset_index()
 
 
@@ -342,6 +353,11 @@ def block_frame() -> pd.DataFrame:
         wide = df.pivot(index="date", columns="block", values=tgt)
         for name, sh in (("lag", k), ("wk", 7)):
             df = df.merge(wide.shift(sh, freq="D").stack().rename(f"{name}_{tgt}").reset_index(), on=["date", "block"], how="left")
+    # installed solar/wind capacity keeps growing and trees cannot extrapolate a level, so solar
+    # and wind are modelled as a share of the highest output seen in the 28 days up to T-3
+    for tgt in ("solar_mw", "wind_mw"):
+        peak = df.groupby("date")[tgt].max().rolling(28, min_periods=7).max()
+        df[f"scale_{tgt}"] = df.date.map(peak.shift(k, freq="D"))
     df = pd.concat([df, _calendar(df.date)], axis=1)
     df["hour"] = (df.block - 1) // 4
     df["lag_dow"] = (df.dow - k) % 7
@@ -362,6 +378,9 @@ def block_stage1_oof(first_test: pd.Timestamp) -> pd.DataFrame:
     """Out-of-fold per-block predictions (weekly expanding refits), as relative change from
     the same block on T-3 for demand and as levels for solar/wind (which swing to ~0)."""
     df = block_frame()
+    for tgt in ("solar_mw", "wind_mw"):  # the latest known days as capacity factors too
+        df[f"cf_lag_{tgt}"] = df[f"lag_{tgt}"] / df[f"scale_{tgt}"]
+        df[f"cf_wk_{tgt}"] = df[f"wk_{tgt}"] / df[f"scale_{tgt}"]
     base = ["block", "hour", "dow", "lag_dow", "holiday", "doy_sin", "doy_cos"]
     for tgt in BLK_TARGETS:
         lag, wk = f"lag_{tgt}", f"wk_{tgt}"
@@ -376,6 +395,14 @@ def block_stage1_oof(first_test: pd.Timestamp) -> pd.DataFrame:
             if tgt == "demand_mw":
                 m = _gbm_reg(min_samples_leaf=80).fit(tr[feats], tr[tgt] / tr[lag] - 1)
                 df.loc[idx, col] = df.loc[idx, lag] * (1 + m.predict(df.loc[idx, feats]))
+            elif tgt == "solar_mw":
+                # capacity factor: fixes the low bias from capacity growth (-518 -> +174 MW on the
+                # 42 days); for wind the 28-day peak follows the season, not capacity, and it hurt
+                sc = f"scale_{tgt}"
+                tr = tr[tr[sc] > 0]
+                f2 = feats + [f"cf_lag_{tgt}", f"cf_wk_{tgt}"]
+                m = _gbm_reg(min_samples_leaf=80).fit(tr[f2], tr[tgt] / tr[sc])
+                df.loc[idx, col] = np.clip(m.predict(df.loc[idx, f2]), 0, 1.2) * df.loc[idx, sc]
             else:
                 m = _gbm_reg(min_samples_leaf=80).fit(tr[feats], tr[tgt])
                 df.loc[idx, col] = np.clip(m.predict(df.loc[idx, feats]), 0, None)
@@ -442,7 +469,6 @@ def choose_stage1(s1: pd.DataFrame, before: pd.Timestamp, days: int = 90) -> dic
     return pick
 
 
-_CACHE: dict = {}  # stage-1 OOF does not depend on the test window: compute once per process
 
 
 def build(first_test: pd.Timestamp | None = None) -> pd.DataFrame:
@@ -491,6 +517,7 @@ def variants(has_wx: bool) -> dict:
         "gbm_calendar": dict(feats=PRICE_BASE),
         "gbm_calendar_capaware": dict(feats=PRICE_BASE, capaware=True),
         "gbm_weather": dict(feats=PRICE_BASE + wx),
+        "gbm_weather_capaware": dict(feats=PRICE_BASE + wx, capaware=True),
         "gbm_causal": dict(feats=PRICE_BASE + wx + S1_FEATS),
         "gbm_causal_recency": dict(feats=PRICE_BASE + wx + S1_FEATS, half_life_days=365),
         "gbm_causal_capaware": dict(feats=PRICE_BASE + wx + S1_FEATS, capaware=True),
@@ -501,7 +528,27 @@ def variants(has_wx: bool) -> dict:
     }
 
 
-def _fit_predict(tr: pd.DataFrame, te: pd.DataFrame, feats, half_life_days=None, capaware=False) -> np.ndarray:
+def _fit_predict(tr: pd.DataFrame, te: pd.DataFrame, feats, half_life_days=None, capaware=False, tune_threshold=False) -> np.ndarray:
+    if tune_threshold:
+        # pick the "call the cap" threshold on the 8 weeks before this test week (models fit on
+        # the data before those weeks), then refit on everything with that threshold
+        cut = tr.date.max() - pd.Timedelta(days=56)
+        a, v = tr[tr.date <= cut], tr[tr.date > cut]
+        reg = _gbm_reg("absolute_error", min_samples_leaf=80).fit(a[feats], a.mcp).predict(v[feats])
+        clf = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=80,
+                                             random_state=0).fit(a[feats], a.mcp >= CAP - 1).predict_proba(v[feats])[:, 1]
+        grid = np.arange(0.30, 0.76, 0.05)
+        maes = [np.abs(np.clip(np.where(clf > t, CAP, reg), 0, CAP) - v.mcp.values).mean() for t in grid]
+        thr = float(grid[int(np.argmin(maes))])
+        _fit_predict.thresholds.append(thr)
+        return _fit_predict_core(tr, te, feats, half_life_days, capaware=True, threshold=thr)
+    return _fit_predict_core(tr, te, feats, half_life_days, capaware)
+
+
+_fit_predict.thresholds = []
+
+
+def _fit_predict_core(tr, te, feats, half_life_days=None, capaware=False, threshold=0.5) -> np.ndarray:
     sw = None
     if half_life_days:
         age = (tr.date.max() - tr.date).dt.days
@@ -513,7 +560,7 @@ def _fit_predict(tr: pd.DataFrame, te: pd.DataFrame, feats, half_life_days=None,
         # than not, the median (the MAE-optimal point forecast) is the cap itself
         c = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=80,
                                            random_state=0).fit(tr[feats], tr.mcp >= CAP - 1, sample_weight=sw)
-        pred = np.where(c.predict_proba(te[feats])[:, 1] > 0.5, CAP, pred)
+        pred = np.where(c.predict_proba(te[feats])[:, 1] > threshold, CAP, pred)
     return np.clip(pred, 0, CAP)
 
 
@@ -537,7 +584,7 @@ def backtest(test_days: int = 42, refit_every: int = 7, train_days: int | None =
         te["naive_d1"], te["naive_d7"] = te.mcp_d1, te.mcp_d7
         for name in models:
             v = V[name]
-            te[name] = _fit_predict(tr, te, v["feats"], v.get("half_life_days"), v.get("capaware", False))
+            te[name] = _fit_predict(tr, te, v["feats"], v.get("half_life_days"), v.get("capaware", False), v.get("tune_threshold", False))
         out.append(te)
     p = pd.concat(out)
     p["ens_mean"] = p[["gbm_calendar", "gbm_weather", "gbm_causal"]].mean(axis=1) if {"gbm_weather", "gbm_causal"} <= set(p) else np.nan
@@ -583,8 +630,8 @@ def score(p: pd.DataFrame, models: list[str], ref: str = "gbm_calendar", n_boot:
 def run(test_days: int = 42, last: str | None = "2026-12-07") -> dict:
     """Headline experiments on v1's test window (same 42 days), written to gold:
     every model variant with CIs, the history-length learning curve, and stage-1 skill."""
-    ingest_lagged()
     _CACHE.clear()
+    ingest_lagged()
     V = list(variants(True))
     full = backtest(test_days, last=last, models=V)
     ms = [m for m in ["naive_d1", "naive_d7", *V, "ens_mean"] if m in full and full[m].notna().any()]

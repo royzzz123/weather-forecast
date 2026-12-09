@@ -130,10 +130,14 @@ WXF = ["w_temp_demand", "w_cdd", "w_rh_demand", "w_rain_demand", "w_ghi_solar", 
 # ----------------------------------------------------------------- frame
 def build_frame() -> pd.DataFrame:
     con = lake.connect(read_only=True)
-    p = con.execute("SELECT date, block, delivery_start_ist, mcp, purchase_bid, sell_bid FROM silver.iex_dam_15min ORDER BY 1, 2").df()
+    # v1 is the 5-month design (Jul 2026 on); mcp_daily.py is the 3-year v2. The price table now
+    # holds history back to 2023, so pin v1 to its own window to keep it a fixed baseline.
+    p = con.execute("SELECT date, block, delivery_start_ist, mcp, purchase_bid, sell_bid FROM silver.iex_dam_15min "
+                    "WHERE date >= ? ORDER BY 1, 2", [config.MCP_TRAIN_START - pd.Timedelta(days=14)]).df()
     fc = _point_weather(con, "forecast")
     try:
-        psp = con.execute("SELECT date, block, demand_mw, solar_mw, wind_mw, net_demand_mw FROM silver.psp_allindia_15min").df()
+        psp = con.execute("SELECT date, block, demand_mw, solar_mw, wind_mw, net_demand_mw FROM silver.psp_allindia_15min "
+                          "WHERE date >= ?", [config.MCP_TRAIN_START - pd.Timedelta(days=14)]).df()
     except Exception:
         psp = pd.DataFrame(columns=["date", "block", "demand_mw", "solar_mw", "wind_mw", "net_demand_mw"])
     con.close()

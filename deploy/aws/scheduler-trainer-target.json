@@ -1,0 +1,3 @@
+{"Arn":"arn:aws:scheduler:::aws-sdk:ec2:runInstances","RoleArn":"arn:aws:iam::970061059570:role/wxp-scheduler-trainer",
+ "Input":"{\"LaunchTemplate\":{\"LaunchTemplateName\":\"wxp-trainer\"},\"MinCount\":1,\"MaxCount\":1}",
+ "RetryPolicy":{"MaximumRetryAttempts":3,"MaximumEventAgeInSeconds":3600}}

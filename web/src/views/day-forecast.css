@@ -23,3 +23,4 @@
   .dayfc-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dayfc-readout b { font-size: 18px; }
 }
+.dayfc-wait { font-size: 12.5px; margin: -2px 0 10px; text-align: right; }

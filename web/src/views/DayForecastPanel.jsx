@@ -14,6 +14,7 @@ const longDay = (iso) => {
   const d = new Date(iso + "T00:00:00Z");
   return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]} ${dayLabel(iso)} ${iso.slice(0, 4)}`;
 };
+const prevDay = (iso) => new Date(Date.parse(iso + "T00:00:00Z") - 86400000).toISOString().slice(0, 10);
 const rs = (v) => (v == null ? "–" : fmtInt(Math.round(v)));
 
 export function DayForecastPanel() {
@@ -68,6 +69,13 @@ export function DayForecastPanel() {
                 {d.accuracy_pct == null ? `awaiting actual (${d.actual_blocks}/96)` : `${d.accuracy_pct.toFixed(1)}%`}
               </span>
             </div>
+            {d.accuracy_pct == null && (
+              <p className="muted dayfc-wait">
+                This is a forecast for a day that hasn't been auctioned yet. IEX publishes the result around 13:00 IST on{" "}
+                {longDay(prevDay(d.date))}; it is picked up at 14:15 IST (again at 16:15), and then the actual line and the day
+                accuracy appear here. Use ‹ to see days already scored.
+              </p>
+            )}
             <div className="dayfc-readout" aria-live="polite">
               <div>
                 <span>Block</span>

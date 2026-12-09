@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 && rm
 WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir --default-timeout=120 --retries 10 .
 COPY --from=web /web/dist ./web/dist
 ENV WXP_DATA=/data WXP_ROOT=/app PYTHONUNBUFFERED=1
 EXPOSE 8000

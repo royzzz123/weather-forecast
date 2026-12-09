@@ -155,7 +155,34 @@ Two fixes tried on the way:
   still worse than persistence (9,004 vs 8,227 MW). Five months of weather are too few; v1's
   conclusions stand, and v2's longer history is what changes them.
 
-__YEAR_WX__
+### 1h. The full year with weather: the causal chain holds
+
+The decisive run: 364 test days (8 Dec 2025 - 7 Dec 2026), 52 weekly refits, weather from the
+verified lag-2 archive.
+
+| Model | MAE p/kWh | 95 % interval |
+|---|---|---|
+| **15-min system forecast with weather + cap classifier** | **49.9** | 46.1 - 53.8 |
+| Actual 15-min net demand (bound, no cap classifier) | 50.1 | 46.7 - 53.6 |
+| Forecast weather + cap classifier | 50.9 | 47.0 - 54.7 |
+| Calendar + cap classifier | 51.3 | 47.4 - 55.4 |
+| 15-min system forecast *without* weather + cap classifier | 51.6 | 47.8 - 55.8 |
+| Forecast weather | 53.5 | 49.7 - 57.3 |
+| Calendar | 53.8 | 50.0 - 57.8 |
+| Yesterday, same block | 63.6 | 58.4 - 69.0 |
+
+Against "calendar + cap classifier", the weather-driven system forecast is better beyond noise
+(DM t = -2.85, Holm p = 0.009); raw weather fed straight to the price model is not (p = 0.16),
+and the same system forecast without weather adds nothing. So weather helps prices only
+*through* the power system - demand, solar and wind for each block - and only once the price
+model also handles the cap. Over the year stage 1 forecasts all-India daily energy (sum of
+state models) at 99.9 MU vs 169 MU for persistence (-41 %), with zero bias.
+
+Against a naive forecaster, the best deployable model is 21 % better (49.9 vs 63.6). For scale
+only: Arborum's published benchmark (different, partly overlapping period) reports 39.0 for its
+model against 64.5 for the previous day, so there is still a large gap; the levers above
+(longer history, state-level demand, censoring, block-level system state) are the ones that
+moved this number, and the next steps below are where the rest likely is.
 
 ## 2. Population-weighted weather
 

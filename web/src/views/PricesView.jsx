@@ -24,6 +24,8 @@ const NAMES_V2 = {
   gbm_causal_recency: "+ recency weighting",
   gbm_causal_capaware: "daily system + cap classifier",
   gbm_causal_block: "+ 15-min system forecast",
+  gbm_causal_block_nowx: "15-min system forecast, no weather",
+  gbm_causal_block_capaware_nowx: "15-min system (no weather) + cap classifier",
   gbm_causal_block_capaware: "15-min system + cap classifier",
   gbm_causal_oracle: "Actual daily system (bound)",
   gbm_causal_block_oracle: "Actual 15-min net demand (bound)",
@@ -51,14 +53,16 @@ function V2Panel() {
     <Async state={v2}>
       {(d) => {
         if (!d.rows.length) return null;
+        const year = d.rows.filter((r) => r.history.startsWith("one year"));
         const full = d.rows.filter((r) => r.history.startsWith("full"));
-        const short = d.rows.filter((r) => !r.history.startsWith("full"));
+        const short = d.rows.filter((r) => r.history.startsWith("5 months"));
+        const bars = year.length ? year : full;
         const ref = full.find((r) => r.model === "gbm_calendar");
-        const best = full.filter((r) => !r.model.includes("oracle") && !r.model.startsWith("naive"))[0];
+        const best = bars.filter((r) => !r.model.includes("oracle") && !r.model.startsWith("naive"))[0];
         return (
           <Panel
             title="v2: trained on three years (Oct 2023 on)"
-            subtitle="Same 42 test days, same 10:00 IST cut-off. Bars show the mean error; the table adds a 95% interval (day-block bootstrap) and whether each model differs from the calendar model beyond noise (Diebold-Mariano on daily errors, Holm-adjusted for the number of models compared)."
+            subtitle={`Forecast at 10:00 IST the day before, refit weekly. Bars: ${year.length ? "a full year of test days (364), where intervals are tight enough to separate models" : "v1's 42 test days"}. The table adds v1's 42 days, a 95% interval (day-block bootstrap) and whether each model differs from the calendar model beyond noise (Diebold-Mariano on daily errors, Holm-adjusted).`}
             table={
               <DataTable
                 columns={[
@@ -75,7 +79,7 @@ function V2Panel() {
             }
           >
             <BarChart
-              rows={full.map((r) => ({ key: r.model, label: NAMES_V2[r.model] || r.model, value: r.mae_paise_kwh, emphasis: best && r.model === best.model }))}
+              rows={bars.map((r) => ({ key: r.model, label: NAMES_V2[r.model] || r.model, value: r.mae_paise_kwh, emphasis: best && r.model === best.model }))}
               valueFormat={(v) => v.toFixed(1)}
               unit="paise/kWh MAE"
             />

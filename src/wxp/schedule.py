@@ -20,7 +20,7 @@ Cadence (UTC) is set by when each source actually publishes:
                                      Kerala, Mumbai); separate so quota trouble
                                      never blocks the core run
   stations_daily 0 1 * * *           airport METAR (IEM) for the last 3 days plus
-                                     the 00z runs at the stations: keeps station
+                                     yesterday's 00z runs at the stations: keeps station
                                      verification and the correction current
   weekly_refresh 0 5 * * 0           retrain + re-score: station verification and
                                      correction (MOS), MCP backtest
@@ -110,7 +110,9 @@ def job_forecast_fine(day: date | None = None) -> dict:
 def job_stations_daily() -> dict:
     t = _today()
     met = obs.fetch(t - timedelta(days=3), t - timedelta(days=1))
-    run = datetime(t.year, t.month, t.day)
+    # yesterday's 00z run: today's is only published ~08:00 UTC, after this job runs (01:00 UTC)
+    y = t - timedelta(days=1)
+    run = datetime(y.year, y.month, y.day)
     sp = acquire.station_points()
     failed = acquire.fetch_run(sp, run, "stations") + acquire.fetch_run(sp, run, "stations", model="ecmwf_ifs")
     out = {"metar": met, "failed": failed + met["failed"]}
